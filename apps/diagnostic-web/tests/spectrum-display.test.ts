@@ -20,7 +20,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { averageSpectrum, persistSpectrum, detectionSegments, adjustFftMaxDb, fftLabels, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
+import { averageSpectrum, persistSpectrum, detectionSegments, adjustFftMaxDb, FftAutoRange, fftGridLines, fftLabels, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
 import { nativeEventSchema, type SpectrumEvent } from "@sarsat/shared/protocol";
 
 test("FGB meter fills proportionally to the candidate limit and saturates at ten LEDs", () => {
@@ -86,6 +86,66 @@ test("Expanded FFT reveals previously clipped bursts while preserving its floor 
   assert.ok(fftOrdinate(-90, -60, 230) < fftOrdinate(-100, -60, 230));
   assert.deepEqual(fftLabels(-60, true), [-60, -80, -100, -120, -140, -150]);
 });
+
+test("FFT grid never exceeds eleven horizontal lines and includes every numeric marker", () => {
+  for (const top of [-110, -100, -90, -80, -70, -60]) {
+    const grid = fftGridLines(top);
+    assert.ok(grid.length <= 11);
+    assert.equal(grid[0], top);
+    assert.equal(grid.at(-1), -150);
+    for (const compact of [false, true])
+      assert.ok(fftLabels(top, compact).every(label => grid.includes(label)));
+  }
+  assert.equal(fftGridLines(-110)[0] - fftGridLines(-110)[1], 5);
+  assert.equal(fftGridLines(-60)[0] - fftGridLines(-60)[1], 10);
+});
+
+test("FFT Auto requires a strict majority for over three seconds and changes only one ten-dB step", () => {
+  const auto = new FftAutoRange();
+  const half = [-120, -120, -140, -140, -240, NaN];
+  for (let time = 0; time <= 4; time += .5) assert.equal(auto.update(half, -110, time), -110);
+  const majority = [-120, -120, -120, -140, -140, -240, NaN];
+  for (let time = 4.5; time <= 7.5; time += .5) assert.equal(auto.update(majority, -110, time), -110);
+  assert.equal(auto.update(majority, -110, 7.51), -100);
+  for (let time = 8; time <= 11; time += .5) assert.equal(auto.update(majority, -100, time), -100);
+  assert.equal(auto.update(majority, -100, 11.01), -90);
+});
+
+test("FFT Auto settles without alternating adjacent ranges, then steps down when the noise falls", () => {
+  const auto = new FftAutoRange();
+  let top = -110;
+  const changes: number[] = [];
+  for (let time = 0; time <= 30; time += .5) {
+    const next = auto.update([-122, -122, -122, -140], top, time);
+    if (next !== top) changes.push(top = next);
+  }
+  assert.equal(top, -90);
+  assert.deepEqual(changes, [-100, -90]);
+  for (let time = 30.5; time <= 50; time += .5) {
+    const next = auto.update([-140, -140, -140, -120], top, time);
+    if (next !== top) changes.push(top = next);
+  }
+  assert.deepEqual(changes, [-100, -90, -100, -110]);
+  for (let time = 51; time <= 56; time += .5) assert.equal(auto.update([-50], -60, time), -60);
+});
+
+test("FFT Auto resets interrupted observations and accounts for RF calibration", () => {
+  const auto = new FftAutoRange();
+  for (const time of [0, 1, 2]) assert.equal(auto.update([-140], -110, time, 20), -110);
+  assert.equal(auto.update([-150], -110, 2.5), -110, "Noise below midpoint interrupts the timer");
+  for (const time of [3, 4, 5, 6]) assert.equal(auto.update([-140], -110, time, 20), -110);
+  assert.equal(auto.update([-140], -110, 6.01, 20), -100);
+  for (const time of [7, 8, 12, 13, 14, 15]) assert.equal(auto.update([-120], -110, time), -110,
+    "Missing spectra must not count as sustained noise");
+  auto.reset();
+  for (const time of [16, 17, 18, 19]) assert.equal(auto.update([-120], -110, time), -110);
+  assert.equal(auto.update([-120], -110, 19.01), -100);
+  auto.update([-120], -110, 20);
+  auto.update([-240, NaN], -110, 20.5);
+  for (const time of [21, 22, 23, 24]) assert.equal(auto.update([-120], -110, time), -110);
+  assert.equal(auto.update([-120], -110, 24.01), -100);
+});
+
 test("FFT attacks immediately, then returns near noise in about three seconds regardless of update cadence", () => {
   const peak = persistSpectrum([-104, -131], [-130, -132], .1);
   assert.deepEqual(peak, [-104, -131]);
@@ -152,6 +212,24 @@ test("Automatic waterfall keeps quiet noise dark and does not track a broadband 
   assert.ok(buffer.pixels.every((value, n) => value === before[n]), "RF calibration must not change relative automatic contrast");
   buffer.recolor(27, 11);
   assert.notDeepEqual(buffer.pixels.subarray(0, 4), before.subarray(0, 4), "Manual mode restores absolute colors");
+});
+
+test("Resetting WF Auto immediately reanchors the latest noise without losing history or its ring position", () => {
+  const buffer = new WaterfallBuffer();
+  buffer.recolor(27, 11, 0, true);
+  buffer.push(Array<number>(waterfallBins).fill(-140), 0);
+  for (const time of [.1, .2, .3]) buffer.push(Array<number>(waterfallBins).fill(-120), time);
+  assert.ok(buffer.noiseFloorDb! < -139);
+  const levels = buffer.levels.slice(), head = buffer.head;
+  buffer.resetAutomatic();
+  buffer.recolor(27, 11, 0, true);
+  assert.equal(buffer.noiseFloorDb, -120);
+  assert.equal(buffer.head, head);
+  assert.deepEqual(buffer.levels, levels);
+  assert.deepEqual([...buffer.pixels.subarray((head - 1) * waterfallBins * 4, (head - 1) * waterfallBins * 4 + 4)],
+    [0, 0, 0, 255]);
+  buffer.push(Array<number>(waterfallBins).fill(-102), .4);
+  assert.ok(buffer.noiseFloorDb! < -119.9, "Normal slow tracking resumes after recalibration");
 });
 
 test("Waterfall updates one ring row at a time and wraps without losing older lines", () => {

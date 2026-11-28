@@ -32,6 +32,7 @@ export const appPreferencesSchema = z.object({
   preroll: z.number().int().min(0).max(10000).default(0),
   base: z.number().min(0).max(100).default(27),
   range: z.number().min(0).max(100).default(11),
+  fftAutomatic: z.boolean().default(true),
   waterfallAutomatic: z.boolean().default(true),
   calibrationDb: z.number().finite().default(0),
   average: z.number().min(.01).max(.99).default(.5),

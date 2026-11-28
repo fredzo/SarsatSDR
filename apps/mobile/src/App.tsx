@@ -833,7 +833,7 @@ export default function App() {
   const { preferences: saved, current: savedRef, ready: savedReady, change: changeSaved,
     replace: replaceSaved } = useStoredPreferences("sarsat.app-preferences", appPreferencesSchema, setError);
   const { settings, center, gain, agc, sample, useSampleProfile, removeDc, preroll, base, range,
-    waterfallAutomatic, calibrationDb, average, waterfallSpeed } = saved;
+    fftAutomatic, waterfallAutomatic, calibrationDb, average, waterfallSpeed } = saved;
   const preferencesReady = receptionReady && savedReady;
   const [confirmDefaults, setConfirmDefaults] = useState<"Audio" | "RTL-SDR" | "Receiver" | "Filtering" | null>(null);
   const settingsScroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -1113,7 +1113,7 @@ export default function App() {
   const activeIndex = activeFrame ? visibleEntries.findIndex(entry => entry.id === activeFrame.id) : -1;
   const frameCount = visibleEntries.length === entries.length ? String(entries.length) : `${visibleEntries.length}/${entries.length}`;
   const spectrum = (compact = false) => <Spectrum line={line} channels={channels} centerHz={session?.centerHz ?? center * 1e6}
-    fftTop={fftTop} onFftTopChange={setFftTop}
+    fftTop={fftTop} fftAutomatic={fftAutomatic} onFftTopChange={setFftTop}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
     sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;
@@ -1145,9 +1145,9 @@ export default function App() {
           const { filterInvalid, filterOrbitographic, fgbFrequencyFilters } = receptionPreferencesSchema.parse({});
           replaceReception({ filterInvalid, filterOrbitographic, ...(busy ? {} : { fgbFrequencyFilters }) });
         } else if (confirmDefaults === "Receiver" && info && settings) {
-          const { center: defaultCenter, base, range, average, waterfallAutomatic, waterfallSpeed } = appPreferencesSchema.parse({});
+          const { center: defaultCenter, base, range, average, fftAutomatic, waterfallAutomatic, waterfallSpeed } = appPreferencesSchema.parse({});
           const { fgb, sgb, fgbNormal, fgbSelfTest, normalPrn, testPrn } = info.settings;
-          replaceSaved({ base, range, average, waterfallAutomatic, waterfallSpeed,
+          replaceSaved({ base, range, average, fftAutomatic, waterfallAutomatic, waterfallSpeed,
             settings: { ...settings, fgb, sgb, fgbNormal, fgbSelfTest, normalPrn, testPrn } });
           tuneCenter(defaultCenter);
         } else if (info) {
@@ -1317,7 +1317,10 @@ export default function App() {
             </View>
           </View>
           <Range stacked label="FFT Average" value={average} min={.01} max={.99} step={.01} onChange={value => changeSaved("average", value)} digits={2} />
-          <Check label="WF Auto" value={waterfallAutomatic} onChange={value => changeSaved("waterfallAutomatic", value)} />
+          <View style={s.row}>
+            <Check label="FFT Auto" value={fftAutomatic} onChange={value => changeSaved("fftAutomatic", value)} />
+            <Check label="WF Auto" value={waterfallAutomatic} onChange={value => changeSaved("waterfallAutomatic", value)} />
+          </View>
           <Range stacked label="WF Base" value={base} min={0} max={100} step={1} onChange={value => changeSaved("base", value)} disabled={waterfallAutomatic} />
           <Range stacked label="WF Range" value={range} min={0} max={100} step={1} onChange={value => changeSaved("range", value)} disabled={waterfallAutomatic} />
           <Range stacked label="WF Speed" value={waterfallSpeed} min={.25} max={4} step={.25}

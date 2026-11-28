@@ -45,6 +45,12 @@ const waterfallPalette = Array.from({ length: lastStop * shadesPerStop + 1 }, (_
   return from.map((value, channel) => Math.round(value + fraction * (to[channel] - value)));
 });
 
+function waterfallNoiseFloor(values: ArrayLike<number>) {
+  const noise = Array.from(values).slice(waterfallBins / 4, waterfallBins * 3 / 4)
+    .filter(value => Number.isFinite(value) && value > -240).sort((a, b) => a - b);
+  return noise.length ? noise[Math.floor(noise.length / 4)] : null;
+}
+
 export class WaterfallBuffer {
   readonly levels = new Float32Array(waterfallBins * waterfallRows).fill(-240);
   readonly pixels = new Uint8Array(waterfallBins * waterfallRows * 4);
@@ -78,10 +84,8 @@ export class WaterfallBuffer {
   }
 
   push(values: ArrayLike<number>, timeSeconds = (this.time ?? 0) + .1) {
-    const noise = Array.from(values).slice(waterfallBins / 4, waterfallBins * 3 / 4)
-      .filter(value => Number.isFinite(value) && value > -240).sort((a, b) => a - b);
-    if (noise.length) {
-      const measured = noise[Math.floor(noise.length / 4)];
+    const measured = waterfallNoiseFloor(values);
+    if (measured !== null) {
       const elapsed = this.time === null ? 0 : Math.max(0, Math.min(1, timeSeconds - this.time));
       if (this.noiseFloor === null) this.noiseFloor = measured;
       else if (measured < this.noiseFloor) this.noiseFloor += Math.min(1, elapsed / .5) * (measured - this.noiseFloor);
@@ -94,6 +98,11 @@ export class WaterfallBuffer {
     this.colorRow(row);
     this.head = (row + 1) % waterfallRows;
     return row;
+  }
+
+  resetAutomatic() {
+    const offset = ((this.head + waterfallRows - 1) % waterfallRows) * waterfallBins;
+    this.noiseFloor = waterfallNoiseFloor(this.levels.subarray(offset, offset + waterfallBins));
   }
 
   recolor(base: number, range: number, calibration = 0, automatic = false) {
@@ -128,6 +137,48 @@ export const fftMaxLimitDb = -60;
 
 export function adjustFftMaxDb(top: number, direction: -1 | 1) {
   return Math.max(fftMaxDb, Math.min(fftMaxLimitDb, top + direction * 10));
+}
+
+export class FftAutoRange {
+  private direction = 0;
+  private since: number | null = null;
+  private previousTime: number | null = null;
+
+  reset() {
+    this.direction = 0;
+    this.since = this.previousTime = null;
+  }
+
+  update(levels: number[], top: number, timeSeconds: number, calibrationDb = 0) {
+    if (this.previousTime !== null && (timeSeconds < this.previousTime || timeSeconds - this.previousTime > 1))
+      this.reset();
+    this.previousTime = timeSeconds;
+    const middle = (top + fftMinDb) / 2;
+    const lower = adjustFftMaxDb(top, -1), lowerMiddle = (lower + fftMinDb) / 2;
+    let count = 0, above = 0, belowLower = 0;
+    for (const value of levels) {
+      if (!Number.isFinite(value) || value <= -240) continue;
+      const level = value + calibrationDb;
+      ++count;
+      if (level > middle) ++above;
+      if (level <= lowerMiddle) ++belowLower;
+    }
+    // Test the lower range's midpoint before descending, otherwise adjacent steps oscillate.
+    const direction = count && above > count / 2 && top < fftMaxLimitDb ? 1
+      : count && belowLower >= count / 2 && lower < top ? -1 : 0;
+    if (!direction || direction !== this.direction) this.since = direction ? timeSeconds : null;
+    this.direction = direction;
+    if (!direction || this.since === null || timeSeconds - this.since <= 3) return top;
+    this.reset();
+    return adjustFftMaxDb(top, direction);
+  }
+}
+
+export function fftGridLines(top: number) {
+  const step = top - fftMinDb <= 50 ? 5 : 10;
+  const levels = Array.from({ length: Math.floor((top - fftMinDb) / step) + 1 }, (_, n) => top - n * step);
+  if (levels[levels.length - 1] !== fftMinDb) levels.push(fftMinDb);
+  return levels;
 }
 
 export function fftLabels(top: number, compact: boolean) {

@@ -24,7 +24,7 @@ import { AlphaType, Canvas, Circle, ColorType, DashPathEffect, Fill, FilterMode,
   Path, Shader, Skia, Text as SkiaText, matchFont, vec, type SkImage } from "@shopify/react-native-skia";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
 import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
-  persistSpectrum, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
+  persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
 import { FftScaleControls } from "./FftScaleControls";
@@ -67,11 +67,11 @@ function Waterfall({ frame, width, speed, height }: { frame: WaterfallFrame | nu
   </Canvas>;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, onFftTopChange, compact = false }: {
+export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
-  fftTop: number; onFftTopChange: (top: number) => void;
+  fftTop: number; fftAutomatic: boolean; onFftTopChange: (top: number) => void;
   compact?: boolean;
 }) {
   const startHz = line?.startHz ?? centerHz - 50000;
@@ -91,6 +91,8 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   const averagedTrace = useRef<number[]>([]);
   const markerLevels = useRef(new Map<number, { frequency: number; raw: number; level: number }>());
   const history = useRef<WaterfallBuffer | null>(null);
+  const autoRange = useRef(new FftAutoRange());
+  const previousFftTop = useRef(fftTop);
 
   const upload = () => {
     if (!history.current) return;
@@ -116,7 +118,14 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     setTrace([]);
     setNoiseFloor(null);
   }, [epoch]);
-  useEffect(() => { history.current?.recolor(floor, range, calibrationDb, automatic); upload(); }, [floor, range, calibrationDb, automatic, epoch]);
+  useEffect(() => {
+    if (previousFftTop.current !== fftTop) history.current?.resetAutomatic();
+    previousFftTop.current = fftTop;
+    history.current?.recolor(floor, range, calibrationDb, automatic);
+    setNoiseFloor(history.current?.noiseFloorDb ?? null);
+    upload();
+  }, [floor, range, calibrationDb, automatic, epoch, fftTop]);
+  useEffect(() => { autoRange.current.reset(); }, [epoch, fftAutomatic, fftTop, calibrationDb]);
 
   useEffect(() => {
     if (!line || line === latest.current) return;
@@ -127,9 +136,14 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     history.current?.push(averaged, line.timeSeconds);
     setNoiseFloor(history.current?.noiseFloorDb ?? null);
     arrivedAt.current = performance.now();
-    setTrace(previous => persistSpectrum(averaged, previous, elapsed, averageSpectrum(line, [], 1)));
+    const updatedTrace = persistSpectrum(averaged, trace, elapsed, averageSpectrum(line, [], 1));
+    setTrace(updatedTrace);
+    if (fftAutomatic) {
+      const top = autoRange.current.update(updatedTrace, fftTop, line.timeSeconds, calibrationDb);
+      if (top !== fftTop) onFftTopChange(top);
+    }
     upload();
-  }, [line]);
+  }, [line, trace, average, fftAutomatic, fftTop, calibrationDb, onFftTopChange]);
 
   // Hold the acquisition ordinate even if RTL AGC changes during the trial.
   if (line) {
@@ -151,7 +165,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   const grid = useMemo(() => {
     const path = Skia.PathBuilder.Make();
     if (width <= 0) return path.detach();
-    for (let db = top; db >= fftMinDb; db -= 5) { path.moveTo(40, ordinate(db)); path.lineTo(width - 8, ordinate(db)); }
+    for (const db of fftGridLines(top)) { path.moveTo(40, ordinate(db)); path.lineTo(width - 8, ordinate(db)); }
     for (let n = 0; n <= 10; n++) { path.moveTo(abscissa(n / 10), 0); path.lineTo(abscissa(n / 10), fftHeight - 19); }
     return path.detach();
   }, [width, fftHeight, top]);
@@ -212,7 +226,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
             color={candidateColors[channel.channel]} />;
         })}
       </Canvas>
-      <FftScaleControls top={fftTop} onChange={onFftTopChange} />
+      {!fftAutomatic && <FftScaleControls top={fftTop} onChange={onFftTopChange} />}
     </View>
     <View style={[styles.waterfallWrap, compact && styles.compactWaterfall]} onLayout={compact ? event => {
       setCompactWaterfallHeight(Math.max(0, event.nativeEvent.layout.height - 1));

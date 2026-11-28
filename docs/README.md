@@ -118,14 +118,22 @@ QR codes are generated locally, without Internet access.
 ![Real-time reception with moving waterfall, fading FFT peaks, and new decoded messages](images/waterfall.gif)
 
 The spectrum attacks quickly and lets peaks decay toward the noise floor over
-about three seconds. Its default vertical range is **-150 to -110 dB**.
-The stacked **+ / -** buttons at the FFT's upper-right corner change the upper
-limit in 10 dB steps: -100, -90, -80, -70, and **-60 dB**, or back down to -110 dB.
-The lower limit stays at **-150 dB**. Use + in noisy environments to reveal bursts
-that would otherwise be clipped at the top. The scale is shared between Detection
-and Receiver while the app remains open, and resets to its default on app restart.
-This only changes the FFT display and candidate-marker positions, not receiver gain,
-decoder thresholds, or waterfall colors. Peaks above the selected limit remain clipped.
+about three seconds. Its initial vertical range is **-150 to -110 dB**.
+**FFT Auto**, enabled by default beside **WF Auto** in Receiver, changes the upper
+limit by one 10 dB step after more than three seconds with a majority of the
+available spectrum above the range's midpoint. It lowers the limit after more
+than three seconds when at least half the spectrum would remain at or below the
+next smaller range's midpoint, avoiding oscillation between adjacent steps.
+The limits remain **-110 to -60 dB**, with a fixed **-150 dB** floor.
+
+Disable **FFT Auto** to show the stacked **+ / -** buttons at the FFT's upper-right
+corner and adjust the scale manually. The scale is shared between Detection and
+Receiver while the app remains open, and resets to its initial range on app restart.
+The FFT Auto preference is saved. The horizontal grid becomes coarser as the range
+increases, with at most eleven lines and a line at every numeric marker.
+Every automatic or manual scale change also recalibrates WF Auto against the latest
+noise estimate, without erasing waterfall history. Receiver gain and decoder
+thresholds are unchanged. Peaks above the selected limit remain clipped.
 Clipping at the top of this graph is **not** the same as saturation of the
 receiver's analog-to-digital converter.
 
@@ -364,7 +372,7 @@ Its main controls fit beside the spectrum; scroll the page down for diagnostics.
 <li><strong>Center frequency.</strong> Tap the MHz input directly or use the pencil to focus it. Enter 100 to 999 MHz and finish editing to apply. Retuning during live reception restarts acquisition cleanly; stored frames keep their original frequency.</li>
 <li><strong>Decoders.</strong> Enable FGB and/or SGB, then their Normal/Self Test options. SGB uses separate Normal PRN/Self Test PRN choices. Mode controls dim when their generation is disabled. Leaving both modes unchecked also disables that generation's detection.</li>
 <li><strong>FFT Average.</strong> Adjusts spectrum averaging. Peak attack and the slow decay remain display behavior, not additional received bursts.</li>
-<li><strong>WF Auto.</strong> Automatically estimates the noise background and adjusts waterfall contrast. Enabled by default; Base and Range are then unavailable.</li>
+<li><strong>FFT Auto / WF Auto.</strong> Independent controls, both enabled by default. FFT Auto adjusts the FFT range and hides its manual + / - buttons. WF Auto estimates the noise background and adjusts waterfall contrast; Base and Range are then unavailable.</li>
 <li><strong>WF Base.</strong> Manual background-level adjustment. Increasing it darkens the background.</li>
 <li><strong>WF Range.</strong> Manual contrast adjustment. Increasing it reduces contrast.</li>
 <li><strong>WF Speed.</strong> Sets scrolling from 0.25x to 4x. WF Duration below shows the resulting visible history: 28 to 1.75 seconds, with 7 seconds at the default 1x.</li>
@@ -690,7 +698,7 @@ Always check the group named in the dialog before confirming.
 | A signal is visible but no message appears | Correct center frequency; enabled FGB/SGB modes; system/invalid display filters; candidate and rejection diagnostics. A visible carrier does not guarantee decodable modulation. |
 | FGB audio is audible but BCH fails | Audio and decoding have different acceptance requirements. Inspect signal quality, gain, clipping, and BCH/header results. |
 | Many failures in a noisy location | Inspect clipped samples and active gain. Try a lower fixed gain with Front-End AGC off; compare the same captured I/Q before changing advanced decoder parameters. |
-| FFT trace is clipped at its upper edge | Use the FFT's + button to raise its upper display limit, up to -60 dB. This does not fix ADC clipping or change receiver gain. |
+| FFT trace is clipped at its upper edge | Enable FFT Auto in Receiver, or disable it and use the FFT's + button to raise its upper display limit, up to -60 dB. This does not fix ADC clipping or change receiver gain. |
 | USB overflow or tuner PLL lock failures only through a hub | Compare direct connection, a short data cable, and a powered high-speed USB 2.0 hub with other peripherals disconnected. Hub power, cabling, and USB compatibility are possible causes, not a confirmed diagnosis. Lost I/Q cannot be repaired by changing the FFT scale; tuner PLL lock is also unrelated to decoder PLL Alpha/Beta settings. |
 | Bundled example produces no visible frames | Use its validated profile and check Filter system frames; several examples contain ORB or SYSTM traffic. |
 | Message has no map position | The message may not encode a usable position. Check which frame supplied the currently displayed map coordinates. |

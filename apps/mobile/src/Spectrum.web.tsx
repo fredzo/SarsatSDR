@@ -21,7 +21,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
 import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
-  persistSpectrum, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
+  persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
 import { FftScaleControls } from "./FftScaleControls";
@@ -39,11 +39,11 @@ function shader(gl: WebGL2RenderingContext, type: number, source: string) {
   return result;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, onFftTopChange, compact = false }: {
+export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
-  fftTop: number; onFftTopChange: (top: number) => void;
+  fftTop: number; fftAutomatic: boolean; onFftTopChange: (top: number) => void;
   compact?: boolean;
 }) {
   const startHz = line?.startHz ?? centerHz - 50000;
@@ -56,8 +56,9 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   const latest = useRef<SpectrumEvent | null>(null);
   const markerLevels = useRef(new Map<number, { frequency: number; raw: number; level: number }>());
   const renderer = useRef<{ push: (values: Float32Array, timeSeconds: number) => void; draw: () => void } | null>(null);
-  const options = useRef({ floor, range, speed, calibrationDb, automatic });
-  options.current = { floor, range, speed, calibrationDb, automatic };
+  const options = useRef({ floor, range, speed, calibrationDb, automatic, fftTop });
+  options.current = { floor, range, speed, calibrationDb, automatic, fftTop };
+  const autoRange = useRef(new FftAutoRange());
   const [error, setError] = useState("");
   const [noiseFloor, setNoiseFloor] = useState<number | null>(null);
 
@@ -77,6 +78,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     history.recolor(floor, range, calibrationDb, automatic);
     let arrivedAt = -Infinity, animation = 0;
     let appliedFloor = floor, appliedRange = range, appliedCalibration = calibrationDb, appliedAutomatic = automatic;
+    let appliedFftTop = fftTop;
     try {
       const vertex = shader(gl, gl.VERTEX_SHADER, `#version 300 es
         out vec2 uv;
@@ -115,10 +117,14 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       const progressUniform = gl.getUniformLocation(activeProgram, "progress");
       const draw = () => {
         if (appliedFloor !== options.current.floor || appliedRange !== options.current.range ||
-            appliedCalibration !== options.current.calibrationDb || appliedAutomatic !== options.current.automatic) {
+            appliedCalibration !== options.current.calibrationDb || appliedAutomatic !== options.current.automatic ||
+            appliedFftTop !== options.current.fftTop) {
+          if (appliedFftTop !== options.current.fftTop) history.resetAutomatic();
+          appliedFftTop = options.current.fftTop;
           appliedFloor = options.current.floor; appliedRange = options.current.range;
           appliedCalibration = options.current.calibrationDb; appliedAutomatic = options.current.automatic;
           history.recolor(appliedFloor, appliedRange, appliedCalibration, appliedAutomatic);
+          setNoiseFloor(history.noiseFloorDb);
           gl.bindTexture(gl.TEXTURE_2D, texture);
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, BINS, ROWS, gl.RGBA, gl.UNSIGNED_BYTE, history.pixels);
         }
@@ -160,7 +166,8 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     };
   }, [epoch]);
 
-  useEffect(() => { renderer.current?.draw(); }, [floor, range, speed, calibrationDb, automatic]);
+  useEffect(() => { renderer.current?.draw(); }, [floor, range, speed, calibrationDb, automatic, fftTop]);
+  useEffect(() => { autoRange.current.reset(); }, [epoch, fftAutomatic, fftTop, calibrationDb]);
   useEffect(() => {
     const canvas = fft.current;
     if (!canvas) return;
@@ -200,7 +207,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       ctx.fillStyle = colors.labels;
       ctx.setLineDash([3, 3]);
       const labels = new Set(fftLabels(top, compact));
-      for (let db = top; db >= fftMinDb; db -= 5) {
+      for (const db of fftGridLines(top)) {
         const y = ordinate(db);
         ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(width - 8, y); ctx.stroke();
         if (labels.has(db)) ctx.fillText(String(db), 4, y + 4);
@@ -236,6 +243,10 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       averagedTrace.current = averageSpectrum(line, averagedTrace.current, average);
       previous.current = persistSpectrum(averagedTrace.current, previous.current, elapsed, averageSpectrum(line, [], 1));
       renderer.current?.push(new Float32Array(averagedTrace.current), line.timeSeconds);
+      if (fftAutomatic) {
+        const top = autoRange.current.update(previous.current, fftTop, line.timeSeconds, calibrationDb);
+        if (top !== fftTop) onFftTopChange(top);
+      }
     }
     // Hold the acquisition ordinate even if RTL AGC changes during the trial.
     if (line) {
@@ -251,7 +262,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     draw();
     const observer = new ResizeObserver(draw); observer.observe(canvas);
     return () => observer.disconnect();
-  }, [line, channels, centerHz, average, calibrationDb, epoch, compact, fftTop]);
+  }, [line, channels, centerHz, average, calibrationDb, epoch, compact, fftTop, fftAutomatic, onFftTopChange]);
 
   const mono = "Consolas,monospace";
   return <section style={{ margin: compact ? 0 : "0 18px", flex: compact ? 1 : undefined, minHeight: 0, display: "flex", flexDirection: "column", background: colors.panel, border: `1px solid ${colors.border}`, borderRadius: 3, overflow: "hidden" }}
@@ -265,7 +276,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       {!compact && <span style={{ textAlign: "right" }}>{relative ? "Relative level · WAV" : `Estimated dBm · offset ${calibrationDb.toFixed(1)} dB`}</span>}</div>
     <div style={{ position: "relative", flex: compact ? 64 : "0 0 230px", minHeight: 0 }}>
       <canvas ref={fft} style={{ display: "block", position: "absolute", width: "100%", height: "100%" }} aria-label="Measured FFT spectrum" />
-      <FftScaleControls top={fftTop} onChange={onFftTopChange} />
+      {!fftAutomatic && <FftScaleControls top={fftTop} onChange={onFftTopChange} />}
     </div>
     <div style={{ display: "flex", flex: compact ? 36 : undefined, minHeight: 0, borderTop: `1px solid ${colors.separator}`, background: "#000" }}>
       <span style={{ width: 40, padding: "8px 3px", boxSizing: "border-box", color: colors.labels, font: `9px ${mono}`,

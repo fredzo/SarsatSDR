@@ -41,8 +41,10 @@ test("Saved app preferences round-trip all receiver, decoder, display and player
   const saved = appPreferencesSchema.parse({ settings: { ...settings, fgbOverPeakDb: 17, fgbMaxCandidates: 10, sgbThreshold: 80 },
     center: 145.825, gain: 5, agc: false, device: "1:2", calibrationDb: -3.5,
     sample: "fgb.wav", useSampleProfile: false, removeDc: true, preroll: 2000,
-    base: 30, range: 20, waterfallAutomatic: false, average: .8, waterfallSpeed: 2 });
+    base: 30, range: 20, fftAutomatic: false, waterfallAutomatic: false, average: .8, waterfallSpeed: 2 });
   assert.deepEqual(appPreferencesSchema.parse(JSON.parse(JSON.stringify(saved))), saved);
+  const { fftAutomatic: _automatic, ...legacyPreferences } = saved;
+  assert.equal(appPreferencesSchema.parse(legacyPreferences).fftAutomatic, true);
   assert.ok(saved.settings);
   const { fgbMaxCandidates: _limit, ...legacySettings } = saved.settings;
   const migrated = appPreferencesSchema.parse({ ...saved, settings: legacySettings });
