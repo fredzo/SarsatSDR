@@ -17,6 +17,7 @@ public:
     void reset() { first_ = count_ = 0; }
 
     bool observe(std::uint64_t sample) {
+        if (sample < 3 * 76800) return false;
         while (count_ && sample - starts_[first_] >= 76800) {
             first_ = (first_ + 1) % starts_.size();
             --count_;

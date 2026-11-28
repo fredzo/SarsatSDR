@@ -49,22 +49,28 @@ void require_invalid(Action action) {
 int main() {
     try {
         cospas::SgbCandidateActivity activity;
-        for (std::uint64_t sample = 0; sample < 1000; sample += 100)
+        constexpr std::uint64_t warmup = 3 * 76800;
+        for (std::uint64_t sample = 0; sample < warmup; sample += 100)
+            require(!activity.observe(sample), "SGB overload must be ignored during the first three seconds");
+        require(!activity.observe(warmup - 1), "SGB warmup ended before three seconds");
+        for (std::uint64_t sample = warmup; sample < warmup + 1000; sample += 100)
             require(!activity.observe(sample), "Ten overlapping SGB candidates must not clip");
-        require(activity.observe(1000), "Eleventh overlapping SGB candidate must clip");
-        require(activity.observe(1100), "Continued SGB overload must remain observable after acknowledgement");
-        require(!activity.observe(77900), "Expired SGB windows must release their capacity");
+        require(activity.observe(warmup + 1000), "Eleventh overlapping SGB candidate must clip");
+        require(activity.observe(warmup + 1100), "Continued SGB overload must remain observable after acknowledgement");
+        require(!activity.observe(warmup + 77900), "Expired SGB windows must release their capacity");
         activity.reset();
-        for (std::uint64_t sample = 0; sample < 20 * 76800; sample += 76800)
+        for (std::uint64_t sample = warmup; sample < warmup + 20 * 76800; sample += 76800)
             require(!activity.observe(sample), "Sequential SGB candidates must not clip");
         activity.reset();
-        require(!activity.observe(0), "Reset must discard candidate windows before a new stream");
+        for (std::uint64_t sample = 0; sample < warmup; sample += 100)
+            require(!activity.observe(sample), "Reset must restart the SGB startup grace period");
+        require(!activity.observe(warmup), "Startup candidates must not be replayed after the grace period");
         {
             cospas::DecoderSettings settings;
             settings.fgb = false;
             settings.test_prn = false;
             settings.sgb_detection_threshold = 0;
-            std::vector<cospas::Sample> noise(230400 * 11 / 10);
+            std::vector<cospas::Sample> noise(230400 * 31 / 10);
             std::uint32_t random = 1234567;
             for (auto& sample : noise) {
                 random = random * 1664525u + 1013904223u;
@@ -73,6 +79,10 @@ int main() {
                 sample = {i, float(int(random >> 16) - 32768) / 32768};
             }
             cospas::DecodeDiagnostics diagnostics;
+            cospas::decode(std::span(noise).first(230400 * 3 - 1), 230400, settings, &diagnostics);
+            require(diagnostics.sgb_candidates > 10 && diagnostics.sgb_capacity_exceedances == 0,
+                    "Real SGB overload during startup must not light CLP");
+            diagnostics = {};
             cospas::decode(noise, 230400, settings, &diagnostics);
             require(diagnostics.sgb_capacity_exceedances > 0,
                     "Real SGB trial windows did not report more than ten simultaneous candidates");

@@ -412,7 +412,8 @@ public:
                                   power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)), peak);
                 }
             }
-            if (std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
+            if (base + block.size() >= 3 * 230400 &&
+                std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
                 candidate().second >= settings.fgb_over_peak_db)
                 ++diagnostics.fgb_capacity_rejections;
             std::move(spectrum_buffer.begin() + 2048, spectrum_buffer.begin() + static_cast<std::ptrdiff_t>(available),
@@ -590,7 +591,8 @@ public:
             const auto previous = last_start[std::size_t(mode)];
             if (previous &&
                 std::abs(double(absolute_start) - double(*previous)) < 76800 * 0.8) continue;
-            if (activity.observe(origin + block)) ++diagnostics.sgb_capacity_exceedances;
+            // Observe when the full one-second candidate window is available.
+            if (activity.observe(origin + block + 76800)) ++diagnostics.sgb_capacity_exceedances;
             if (auto frame = despread(signal, start, mode == 1, best_frequency, best_score, settings, diagnostics)) {
                 frame->time_seconds = double(absolute_start) / 76800;
                 if (frame->bch_valid[0]) last_start[std::size_t(mode)] = absolute_start;

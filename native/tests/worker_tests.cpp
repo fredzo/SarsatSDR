@@ -164,12 +164,12 @@ void diagnostics_without_frames(const char* path) {
 
 void simultaneous_fgb_candidates() {
     constexpr std::uint32_t rate = 230400;
-    for (const int limit : {1, 4, 10}) for (const auto [carriers, excluded] :
+    for (const auto warmup_samples : {rate * 29 / 10, rate * 3}) for (const int limit : {1, 4, 10}) for (const auto [carriers, excluded] :
         {std::pair{limit, false}, std::pair{limit + 1, false}, std::pair{limit + 1, true}}) {
         const cs_fgb_frequency_band band{double(-30375 + 6075 * limit), 1000};
-        auto worker = create(rate, 1, 1, false, rate, limit, excluded ? &band : nullptr);
+        auto worker = create(warmup_samples, 1, 1, false, rate, limit, excluded ? &band : nullptr);
         cs_error error{};
-        std::vector<cospas::Sample> input(rate);
+        std::vector<cospas::Sample> input(warmup_samples);
         std::uint32_t random = 1234567;
         const auto noise = [&] {
             random = random * 1664525u + 1013904223u;
@@ -191,7 +191,7 @@ void simultaneous_fgb_candidates() {
                 input[n] += std::polar(amplitude, float(phase));
             }
         }
-        check(cs_worker_submit(worker.get(), rate, CS_IQ_CF32, input.data(),
+        check(cs_worker_submit(worker.get(), warmup_samples, CS_IQ_CF32, input.data(),
                                input.size() * sizeof(cospas::Sample), &error), error);
         wait_until([&] { return stats(worker.get()).processed_blocks == 2; });
         cs_acquisition snapshot{};
@@ -202,9 +202,10 @@ void simultaneous_fgb_candidates() {
         const auto count = std::count_if(std::begin(snapshot.fgb_channels), std::end(snapshot.fgb_channels),
                                          [](const auto& channel) { return channel.active; });
         require(count == limit, "Worker did not enforce the configured simultaneous FGB candidate limit");
-        if ((snapshot.fgb_capacity_rejections > 0) != (carriers > limit && !excluded))
+        if ((snapshot.fgb_capacity_rejections > 0) != (warmup_samples >= 3 * rate && carriers > limit && !excluded))
             throw std::runtime_error("FGB capacity mismatch: limit=" + std::to_string(limit) +
                 ", carriers=" + std::to_string(carriers) +
+                ", warmup_samples=" + std::to_string(warmup_samples) +
                 ", excluded=" + std::to_string(excluded) +
                 ", rejections=" + std::to_string(snapshot.fgb_capacity_rejections));
         for (const auto& channel : snapshot.fgb_channels) {
