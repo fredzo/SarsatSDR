@@ -20,7 +20,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { averageSpectrum, persistSpectrum, detectionSegments, adjustFftMaxDb, FftAutoRange, fftGridLines, fftLabels, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
+import { averageSpectrum, persistSpectrum, detectionSegments, DecoderCapacityIndicators, adjustFftMaxDb, FftAutoRange, fftGridLines, fftLabels, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
 import { nativeEventSchema, type SpectrumEvent } from "@sarsat/shared/protocol";
 
 test("FGB meter fills proportionally to the candidate limit and saturates at ten LEDs", () => {
@@ -31,6 +31,21 @@ test("FGB meter fills proportionally to the candidate limit and saturates at ten
     assert.equal(detectionSegments(1, maximum), Math.ceil(10 / maximum));
   }
   assert.equal(detectionSegments(3, 10), 3, "SGB keeps its one-LED-per-detection scale");
+});
+
+test("CLP latches native capacity events independently until acknowledged, across sessions", () => {
+  const capacity = new DecoderCapacityIndicators();
+  assert.deepEqual(capacity.update(0, 0), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.update(1, 0), { fgb: true, sgb: false });
+  assert.deepEqual(capacity.update(1, 2), { fgb: true, sgb: true });
+  assert.deepEqual(capacity.clear("fgb"), { fgb: false, sgb: true });
+  assert.deepEqual(capacity.update(1, 2), { fgb: false, sgb: true }, "Old events must not relight an acknowledged LED");
+  assert.deepEqual(capacity.update(2, 2), { fgb: true, sgb: true });
+  capacity.beginSession();
+  assert.deepEqual(capacity.update(0, 0), { fgb: true, sgb: true });
+  capacity.clear("fgb");
+  capacity.clear("sgb");
+  assert.deepEqual(capacity.update(0, 1), { fgb: false, sgb: true });
 });
 
 test("Waterfall interpolates fractional levels instead of snapping to seven colors", () => {
@@ -263,6 +278,10 @@ test("Waterfall recolors stored history without resetting chronology or painting
 test("Acquisition telemetry accepts ten FGB candidates and rejects extra channels, duplicates and invalid levels", () => {
   const channel = { channel: 0, frequencyOffsetHz: -24975, levelDbfs: -50 };
   assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: [channel] }).success, true);
+  const capacity = nativeEventSchema.parse({ type: "acquisition", channels: [], fgbCapacityRejections: 2, sgbCapacityExceedances: 1 });
+  assert.equal(capacity.type === "acquisition" && capacity.fgbCapacityRejections, 2);
+  for (const value of [-1, 1.5, Infinity])
+    assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: [], sgbCapacityExceedances: value }).success, false);
   const simultaneous = Array.from({ length: 10 }, (_, n) =>
     ({ ...channel, channel: n, frequencyOffsetHz: -27000 + 6000 * n }));
   assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: simultaneous }).success, true);

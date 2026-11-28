@@ -33,7 +33,7 @@ import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileS
 import { startSchema, playbackConfiguration, type Frame, type Info, type Settings, type SpectrumEvent,
   type Diagnostics, type AcquisitionChannel, type ServerEvent } from "@sarsat/shared/protocol";
 import { beaconLocator, beaconPosition, geoUrl, googleMapsUrl, wazeUrl } from "@sarsat/shared/beacon-position";
-import { fftMaxDb } from "@sarsat/shared/spectrum-display";
+import { DecoderCapacityIndicators, fftMaxDb } from "@sarsat/shared/spectrum-display";
 import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
@@ -889,6 +889,8 @@ export default function App() {
   const previousSgbCandidates = useRef(0);
   const receiverActionPending = useRef(false);
   const [fgbDetections, setFgbDetections] = useState(0);
+  const capacityIndicators = useRef(new DecoderCapacityIndicators());
+  const [capacityClipped, setCapacityClipped] = useState(capacityIndicators.current.clipped);
   const previousFgbCandidates = useRef(0);
   const [metrics, setMetrics] = useState<{ samples: number; diagnostics: Diagnostics; gainIndex?: number; clippedSamples?: number } | null>(null);
   const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number } | null>(null);
@@ -948,6 +950,7 @@ export default function App() {
           frameSource.centerHz = message.centerHz;
           previousSgbCandidates.current = 0;
           previousFgbCandidates.current = 0;
+          capacityIndicators.current.beginSession();
           setSgbDetections(0);
           setFgbDetections(0);
           setSession(message); setLine(null); setChannels([]); setMetrics(null); setEpoch(value => value + 1);
@@ -955,7 +958,10 @@ export default function App() {
           const prefs = receptionRef.current;
           if (prefs.fgbFm && prefs.fgbFmVolume > 0) fm.write(message.pcm, prefs.fgbFmVolume);
         } else if (message.type === "spectrum") setLine(message);
-        else if (message.type === "acquisition") setChannels(message.channels);
+        else if (message.type === "acquisition") {
+          setChannels(message.channels);
+          setCapacityClipped(capacityIndicators.current.update(message.fgbCapacityRejections, message.sgbCapacityExceedances));
+        }
         else if (message.type === "metrics") {
           const candidates = message.diagnostics.sgbCandidates;
           setSgbDetections(Math.max(0, candidates - previousSgbCandidates.current));
@@ -1112,8 +1118,15 @@ export default function App() {
   const rtlAcquisition = busy && session?.source === "rtl";
   const activeIndex = activeFrame ? visibleEntries.findIndex(entry => entry.id === activeFrame.id) : -1;
   const frameCount = visibleEntries.length === entries.length ? String(entries.length) : `${visibleEntries.length}/${entries.length}`;
+  const resetCapacityIndicator = (generation: "fgb" | "sgb") => {
+    setCapacityClipped(capacityIndicators.current.clear(generation));
+    playSound("filtered", receptionRef.current.volume);
+  };
   const spectrum = (compact = false) => <Spectrum line={line} channels={channels} centerHz={session?.centerHz ?? center * 1e6}
     fftTop={fftTop} fftAutomatic={fftAutomatic} onFftTopChange={setFftTop}
+    fgbClipped={capacityClipped.fgb} sgbClipped={capacityClipped.sgb}
+    onFgbClipReset={() => resetCapacityIndicator("fgb")}
+    onSgbClipReset={() => resetCapacityIndicator("sgb")}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
     sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;

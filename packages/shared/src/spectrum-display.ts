@@ -36,6 +36,23 @@ export const waterfallVisibleRows = (speed: number) => 70 / speed;
 export const detectionSegments = (detections: number, maximum: number) =>
   Math.min(10, Math.max(0, Math.ceil(detections * 10 / maximum)));
 
+export class DecoderCapacityIndicators {
+  private previous = { fgb: 0, sgb: 0 };
+  private held = { fgb: false, sgb: false };
+  get clipped() { return this.held; }
+  beginSession() { this.previous = { fgb: 0, sgb: 0 }; }
+  update(fgb: number, sgb: number) {
+    this.held = { fgb: this.held.fgb || fgb > this.previous.fgb,
+      sgb: this.held.sgb || sgb > this.previous.sgb };
+    this.previous = { fgb, sgb };
+    return this.held;
+  }
+  clear(generation: "fgb" | "sgb") {
+    this.held = { ...this.held, [generation]: false };
+    return this.held;
+  }
+}
+
 const shadesPerStop = 64;
 const lastStop = waterfallColors.length - 1;
 const waterfallPalette = Array.from({ length: lastStop * shadesPerStop + 1 }, (_, index) => {

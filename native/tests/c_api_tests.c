@@ -132,6 +132,11 @@ int main(void) {
             CHECK(cs_result_get_acquisition(result, &acquisition, sizeof(acquisition) - 1, &error) == CS_INVALID_ARGUMENT);
             CHECK(cs_result_get_acquisition(result, NULL, sizeof(acquisition), &error) == CS_INVALID_ARGUMENT);
             CHECK(cs_result_get_acquisition(result, &acquisition, sizeof(acquisition), &error) == CS_OK);
+            CHECK(!acquisition.fgb_capacity_rejections && !acquisition.sgb_capacity_exceedances);
+            acquisition.fgb_capacity_rejections = 12345;
+            CHECK(cs_result_get_acquisition(result, &acquisition, offsetof(cs_acquisition, fgb_capacity_rejections), &error) == CS_OK);
+            CHECK(acquisition.fgb_capacity_rejections == 12345);
+            CHECK(cs_result_get_acquisition(result, &acquisition, offsetof(cs_acquisition, fgb_above_noise_db), &error) == CS_OK);
             for (channel = 0; channel < CS_FGB_CHANNEL_COUNT; ++channel) CHECK(!acquisition.fgb_channels[channel].active);
         }
         CHECK(cs_result_get_frame(result, 0, &frame, sizeof(frame), &error) == CS_OUT_OF_RANGE);
@@ -241,6 +246,10 @@ int main(void) {
             CHECK(cs_worker_get_acquisition(NULL, &acquisition, sizeof(acquisition), &error) == CS_INVALID_ARGUMENT);
             CHECK(cs_worker_get_acquisition(worker, &acquisition, sizeof(acquisition) - 1, &error) == CS_INVALID_ARGUMENT);
             CHECK(cs_worker_get_acquisition(worker, &acquisition, sizeof(acquisition), &error) == CS_OK);
+            acquisition.fgb_capacity_rejections = 12345;
+            CHECK(cs_worker_get_acquisition(worker, &acquisition, offsetof(cs_acquisition, fgb_capacity_rejections), &error) == CS_OK);
+            CHECK(acquisition.fgb_capacity_rejections == 12345);
+            CHECK(cs_worker_get_acquisition(worker, &acquisition, offsetof(cs_acquisition, fgb_above_noise_db), &error) == CS_OK);
             for (n = 0; n < CS_FGB_CHANNEL_COUNT; ++n) CHECK(!acquisition.fgb_channels[n].active);
         }
         CHECK(strlen(diagnostics.tables_sha256) == 64 && diagnostics.frame_count == 0);

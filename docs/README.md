@@ -66,13 +66,13 @@ messages, selected frame, and map visible together.
 
 <table>
 <tr>
-<td width="60%" valign="top"><a href="images/detection-guide.png"><img src="images/detection-guide.png" alt="Detection dashboard with nine numbered areas" width="100%"></a></td>
+<td width="60%" valign="top"><a href="images/detection-guide.png"><img src="images/detection-guide.png" alt="Detection dashboard with nine numbered areas and a latched red FGB CLP indicator" width="100%"></a></td>
 <td valign="top">
 <ol>
 <li><strong>Connection and session status.</strong> ONLINE identifies the Android connection to the native service; it is not proof that a beacon is being received. RECEIVING means a session is running. STOPPED and RETRYING indicate an idle session or a receiver restart.</li>
 <li><strong>Acquisition indicator and timer.</strong> The cyan arc rotates while processing runs. With FGB countdown enabled, the number is either the remaining countdown or the elapsed count.</li>
 <li><strong>Start/stop reception.</strong> The green triangle starts the RTL-SDR receiver; the red square stops the active session. An active recording is finalized when reception stops.</li>
-<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB indicators report new detections.</li>
+<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). Reaching the FGB candidate limit alone does not light CLP. Long-press a CLP indicator to clear it with the same confirmation beep as a countdown reset, at Notification volume; a new capacity event lights it again. Indicators survive tab changes and new acquisitions until cleared, or until the app restarts.</li>
 <li><strong>Waterfall.</strong> The newest signal history appears at the top and moves down. Brighter colors indicate stronger levels relative to the selected display settings.</li>
 <li><strong>Received frames.</strong> Tap a row to select it. The highlight identifies the active message. The list includes generation, type, mode, frequency, locator when available, and BCH status.</li>
 <li><strong>Current frame.</strong> The compact summary includes beacon identification, mode, country, reported position, and error-correction status. When a position exists, the copy button opens the <a href="#copy-coordinates">coordinate copy/QR popup</a> with decimal, degrees/minutes/seconds, and locator formats.</li>
@@ -365,7 +365,7 @@ Its main controls fit beside the spectrum; scroll the page down for diagnostics.
 
 <table>
 <tr>
-<td width="60%" valign="top"><a href="images/receiver-guide.png"><img src="images/receiver-guide.png" alt="Receiver screen with nine numbered control groups" width="100%"></a></td>
+<td width="60%" valign="top"><a href="images/receiver-guide.png"><img src="images/receiver-guide.png" alt="Receiver screen with nine numbered control groups, FFT Auto beside WF Auto, and CLP indicators" width="100%"></a></td>
 <td valign="top">
 <ol>
 <li><strong>Spectrum and waterfall.</strong> Monitor the band while adjusting display settings. These controls affect presentation, not BCH correction capacity.</li>
@@ -392,7 +392,7 @@ Swipe upward on the Receiver page to reveal the status and acquisition panels.
 
 <table>
 <tr>
-<td width="60%" valign="top"><a href="images/receiver-metrics-guide.png"><img src="images/receiver-metrics-guide.png" alt="Receiver diagnostics with four numbered groups" width="100%"></a></td>
+<td width="60%" valign="top"><a href="images/receiver-metrics-guide.png"><img src="images/receiver-metrics-guide.png" alt="Receiver diagnostics with four numbered groups and FFT Auto visible above" width="100%"></a></td>
 <td valign="top">
 <ol>
 <li><strong>Session readouts.</strong> Status, source, I/Q rate, processed sample count, source time, and stored-frame count summarize the active or most recent session.</li>
@@ -420,7 +420,7 @@ the same screen provides recording controls.
 
 <table>
 <tr>
-<td width="60%" valign="top"><a href="images/player-guide.png"><img src="images/player-guide.png" alt="Player screen with eight numbered controls" width="100%"></a></td>
+<td width="60%" valign="top"><a href="images/player-guide.png"><img src="images/player-guide.png" alt="Player screen with eight numbered controls and FGB/SGB CLP indicators" width="100%"></a></td>
 <td valign="top">
 <ol>
 <li><strong>WAV capture.</strong> Select one of the bundled files. Stop the active session before changing sources.</li>
@@ -449,7 +449,7 @@ Received messages remain in the history after playback finishes.
 
 <table>
 <tr>
-<td width="60%" valign="top"><a href="images/player-record-guide.png"><img src="images/player-record-guide.png" alt="Player during live RTL-SDR reception with three numbered recording controls" width="100%"></a></td>
+<td width="60%" valign="top"><a href="images/player-record-guide.png"><img src="images/player-record-guide.png" alt="Player during live RTL-SDR reception with CLP indicators and three numbered recording controls" width="100%"></a></td>
 <td valign="top">
 <ol>
 <li><strong>RECORD.</strong> Available during live RTL-SDR reception on supported Android devices. Tap to begin saving I/Q; the button becomes RECORDING and the bottom bar turns red with a continuous scrolling animation.</li>

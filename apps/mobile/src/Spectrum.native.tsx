@@ -67,10 +67,11 @@ function Waterfall({ frame, width, speed, height }: { frame: WaterfallFrame | nu
   </Canvas>;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
+export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fgbClipped, sgbClipped, onFgbClipReset, onSgbClipReset, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
+  fgbClipped: boolean; sgbClipped: boolean; onFgbClipReset: () => void; onSgbClipReset: () => void;
   fftTop: number; fftAutomatic: boolean; onFftTopChange: (top: number) => void;
   compact?: boolean;
 }) {
@@ -194,9 +195,9 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   return <View style={[styles.scope, compact && styles.compactScope]} accessibilityLabel={`Spectrum and waterfall ${frequencyLabel(0)} to ${frequencyLabel(1)} MHz`}>
     <View style={[styles.title, compact && { flexDirection: "column", gap: 4, paddingVertical: 5, paddingHorizontal: 4 }]}>
       {!compact && <Text style={[styles.titleText, compact && { flex: 0 }]}>FFT  {frequencyLabel(0)} — {frequencyLabel(1)} MHz</Text>}
-      <View style={{ flexDirection: "row" }}>
-        <DetectionActivity generation="FGB" detections={fgbDetections} maximum={fgbMaxCandidates} />
-        <DetectionActivity generation="SGB" detections={sgbDetections} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center" }}>
+        <DetectionActivity generation="FGB" detections={fgbDetections} maximum={fgbMaxCandidates} clipped={fgbClipped} onResetClip={onFgbClipReset} />
+        <DetectionActivity generation="SGB" detections={sgbDetections} clipped={sgbClipped} onResetClip={onSgbClipReset} />
       </View>
       {!compact && <Text style={[styles.titleText, { textAlign: "right" }]}>{relative ? "Relative level · WAV" : `Estimated dBm · offset ${calibrationDb.toFixed(1)} dB`}</Text>}</View>
     <View style={compact ? styles.compactFft : undefined} onLayout={(event: LayoutChangeEvent) => {

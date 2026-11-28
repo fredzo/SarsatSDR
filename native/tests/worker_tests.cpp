@@ -49,13 +49,18 @@ void check(cs_status code, const cs_error& error) {
 using Worker = std::unique_ptr<cs_worker, decltype(&cs_worker_destroy)>;
 using Result = std::unique_ptr<cs_result, decltype(&cs_result_destroy)>;
 Worker create(std::size_t capacity, std::size_t input = 1, std::size_t output = 1, bool sgb = false,
-              std::uint32_t rate = 230400, int fgb_max_candidates = 4) {
+              std::uint32_t rate = 230400, int fgb_max_candidates = 4,
+              const cs_fgb_frequency_band* excluded_band = nullptr) {
     cs_config config{};
     cs_error error{};
     check(cs_config_init(&config, sizeof(config), &error), error);
     config.fgb = sgb ? 0u : 1u;
     config.sgb = sgb ? 1u : 0u;
     config.fgb_max_candidates = fgb_max_candidates;
+    if (excluded_band) {
+        config.fgb_excluded_band_count = 1;
+        config.fgb_excluded_bands[0] = *excluded_band;
+    }
     cs_worker* worker = nullptr;
     check(cs_worker_create(&config, rate, capacity, input, output, &worker, &error), error);
     return Worker(worker, cs_worker_destroy);
@@ -159,19 +164,33 @@ void diagnostics_without_frames(const char* path) {
 
 void simultaneous_fgb_candidates() {
     constexpr std::uint32_t rate = 230400;
-    for (const int limit : {1, 4, 10}) {
-        auto worker = create(rate, 1, 1, false, rate, limit);
+    for (const int limit : {1, 4, 10}) for (const auto [carriers, excluded] :
+        {std::pair{limit, false}, std::pair{limit + 1, false}, std::pair{limit + 1, true}}) {
+        const cs_fgb_frequency_band band{double(-30375 + 6075 * limit), 1000};
+        auto worker = create(rate, 1, 1, false, rate, limit, excluded ? &band : nullptr);
         cs_error error{};
         std::vector<cospas::Sample> input(rate);
+        std::uint32_t random = 1234567;
+        const auto noise = [&] {
+            random = random * 1664525u + 1013904223u;
+            const float i = float(int(random >> 16) - 32768) * 1e-8f;
+            random = random * 1664525u + 1013904223u;
+            return cospas::Sample{i, float(int(random >> 16) - 32768) * 1e-8f};
+        };
+        for (auto& sample : input) sample = noise();
         check(cs_worker_submit(worker.get(), 0, CS_IQ_CF32, input.data(),
                                input.size() * sizeof(cospas::Sample), &error), error);
         wait_until([&] { return stats(worker.get()).processed_blocks == 1; });
         input.resize(rate / 10);
-        for (std::size_t n = 0; n < input.size(); ++n)
-            for (int carrier = 0; carrier < 10; ++carrier) {
-                const double phase = 2 * std::numbers::pi * (-27000 + 6000 * carrier) * double(n) / rate;
-                input[n] += std::polar(.05f, float(phase));
+        // Smooth onset avoids creating extra wideband candidates in this capacity test.
+        for (std::size_t n = 0; n < input.size(); ++n) {
+            input[n] = noise();
+            const float amplitude = float(.025 * (1 - std::cos(std::numbers::pi * std::min(1.0, double(n) / (rate / 50)))));
+            for (int carrier = 0; carrier < carriers; ++carrier) {
+                const double phase = 2 * std::numbers::pi * (-30375 + 6075 * carrier) * double(n) / rate;
+                input[n] += std::polar(amplitude, float(phase));
             }
+        }
         check(cs_worker_submit(worker.get(), rate, CS_IQ_CF32, input.data(),
                                input.size() * sizeof(cospas::Sample), &error), error);
         wait_until([&] { return stats(worker.get()).processed_blocks == 2; });
@@ -183,12 +202,19 @@ void simultaneous_fgb_candidates() {
         const auto count = std::count_if(std::begin(snapshot.fgb_channels), std::end(snapshot.fgb_channels),
                                          [](const auto& channel) { return channel.active; });
         require(count == limit, "Worker did not enforce the configured simultaneous FGB candidate limit");
+        if ((snapshot.fgb_capacity_rejections > 0) != (carriers > limit && !excluded))
+            throw std::runtime_error("FGB capacity mismatch: limit=" + std::to_string(limit) +
+                ", carriers=" + std::to_string(carriers) +
+                ", excluded=" + std::to_string(excluded) +
+                ", rejections=" + std::to_string(snapshot.fgb_capacity_rejections));
         for (const auto& channel : snapshot.fgb_channels) {
             if (!channel.active) continue;
-            const double carrier = std::round((channel.frequency_offset_hz + 27000) / 6000);
-            require(carrier >= 0 && carrier <= 9 &&
-                    std::abs(channel.frequency_offset_hz - (-27000 + 6000 * carrier)) < 100,
-                    "Simultaneous FGB acquisition lost a carrier or tracked a spur");
+            const double carrier = std::round((channel.frequency_offset_hz + 30375) / 6075);
+            if (!(carrier >= 0 && carrier < carriers && (!excluded || carrier != limit) &&
+                  std::abs(channel.frequency_offset_hz - (-30375 + 6075 * carrier)) <= 2 * 56.25))
+                throw std::runtime_error("Simultaneous FGB acquisition tracked a spur: limit=" +
+                    std::to_string(limit) + ", carriers=" + std::to_string(carriers) +
+                    ", offset=" + std::to_string(channel.frequency_offset_hz));
         }
     }
 }

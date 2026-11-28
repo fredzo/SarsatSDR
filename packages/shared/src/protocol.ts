@@ -94,7 +94,10 @@ export const nativeEventSchema = z.discriminatedUnion("type", [
     label: z.string().optional(), startedAt: z.iso.datetime().optional() }),
   z.object({ type: z.literal("spectrum"), timeSeconds: finite, startHz: finite, binWidthHz: finite.positive(),
     displayOffsetDb: finite, fullBandwidthDbm: finite.nullable(), dbfs: z.array(finite.nullable()).length(1024) }),
-  z.object({ type: z.literal("acquisition"), channels: z.array(acquisitionChannelSchema).max(10)
+  z.object({ type: z.literal("acquisition"),
+    fgbCapacityRejections: z.number().int().nonnegative().default(0),
+    sgbCapacityExceedances: z.number().int().nonnegative().default(0),
+    channels: z.array(acquisitionChannelSchema).max(10)
     .refine(channels => new Set(channels.map(channel => channel.channel)).size === channels.length,
       "Duplicate FGB channel") }),
   z.object({ type: z.literal("frame"), frame: frameSchema }),

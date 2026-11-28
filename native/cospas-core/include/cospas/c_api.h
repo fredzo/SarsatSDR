@@ -158,6 +158,9 @@ typedef struct cs_fgb_channel {
 typedef struct cs_acquisition {
     cs_fgb_channel fgb_channels[CS_FGB_CHANNEL_COUNT];
     float fgb_above_noise_db[CS_FGB_CHANNEL_COUNT];
+    /* ABI v2 tail extension: cumulative capacity events, independent of display refresh rate. */
+    uint64_t fgb_capacity_rejections;
+    uint64_t sgb_capacity_exceedances;
 } cs_acquisition;
 
 enum {

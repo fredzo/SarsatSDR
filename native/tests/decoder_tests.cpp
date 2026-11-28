@@ -20,6 +20,7 @@
 
 #include <cospas/decoder.hpp>
 #include "frontend_mixer.hpp"
+#include "candidate_activity.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -47,6 +48,35 @@ void require_invalid(Action action) {
 
 int main() {
     try {
+        cospas::SgbCandidateActivity activity;
+        for (std::uint64_t sample = 0; sample < 1000; sample += 100)
+            require(!activity.observe(sample), "Ten overlapping SGB candidates must not clip");
+        require(activity.observe(1000), "Eleventh overlapping SGB candidate must clip");
+        require(activity.observe(1100), "Continued SGB overload must remain observable after acknowledgement");
+        require(!activity.observe(77900), "Expired SGB windows must release their capacity");
+        activity.reset();
+        for (std::uint64_t sample = 0; sample < 20 * 76800; sample += 76800)
+            require(!activity.observe(sample), "Sequential SGB candidates must not clip");
+        activity.reset();
+        require(!activity.observe(0), "Reset must discard candidate windows before a new stream");
+        {
+            cospas::DecoderSettings settings;
+            settings.fgb = false;
+            settings.test_prn = false;
+            settings.sgb_detection_threshold = 0;
+            std::vector<cospas::Sample> noise(230400 * 11 / 10);
+            std::uint32_t random = 1234567;
+            for (auto& sample : noise) {
+                random = random * 1664525u + 1013904223u;
+                const float i = float(int(random >> 16) - 32768) / 32768;
+                random = random * 1664525u + 1013904223u;
+                sample = {i, float(int(random >> 16) - 32768) / 32768};
+            }
+            cospas::DecodeDiagnostics diagnostics;
+            cospas::decode(noise, 230400, settings, &diagnostics);
+            require(diagnostics.sgb_capacity_exceedances > 0,
+                    "Real SGB trial windows did not report more than ten simultaneous candidates");
+        }
         // Original ippsTone_32fc, hint=2, with float phase retained after each 3200 samples.
         const std::array<std::size_t, 9> indices{0, 1, 7, 1599, 3199, 3200, 6399, 6400, 9599};
         struct ToneOracle {

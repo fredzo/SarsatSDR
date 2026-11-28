@@ -66,6 +66,11 @@ void compare(const cospas::WavSignal& source, cs_iq_format format, const void* i
             diagnostics.sgb_quality_rejections == expected_diagnostics.sgb_quality_rejections,
             "C acquisition diagnostics differ");
     require(diagnostics.tables_sha256 == cospas::tables_sha256(), "DSP table fingerprint lost across C ABI");
+    cs_acquisition acquisition{};
+    check(cs_result_get_acquisition(result.get(), &acquisition, sizeof(acquisition), &error), error);
+    require(acquisition.fgb_capacity_rejections == expected_diagnostics.fgb_capacity_rejections &&
+            acquisition.sgb_capacity_exceedances == expected_diagnostics.sgb_capacity_exceedances,
+            "Capacity telemetry changed across the C ABI");
     for (std::size_t n = 0; n < expected.size(); ++n) {
         cs_frame actual{};
         check(cs_result_get_frame(result.get(), n, &actual, sizeof(actual), &error), error);

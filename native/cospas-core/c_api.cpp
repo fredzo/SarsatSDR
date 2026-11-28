@@ -183,6 +183,8 @@ void convert(cs_iq_format format, const void* input, std::span<cospas::Sample> o
 
 void describe(cs_result* result, const cospas::DecodeDiagnostics& diagnostics) {
     static_assert(CS_FGB_CHANNEL_COUNT == cospas::fgb_channel_count);
+    result->acquisition.fgb_capacity_rejections = diagnostics.fgb_capacity_rejections;
+    result->acquisition.sgb_capacity_exceedances = diagnostics.sgb_capacity_exceedances;
     for (size_t n = 0; n < diagnostics.fgb_channels.size(); ++n) {
         const auto& channel = diagnostics.fgb_channels[n];
         result->acquisition.fgb_channels[n] = {channel.active, channel.frequency_hz, channel.level_dbfs};
@@ -462,7 +464,8 @@ cs_status CS_CALL cs_result_get_diagnostics(const cs_result* result, cs_diagnost
 cs_status CS_CALL cs_result_get_acquisition(const cs_result* result, cs_acquisition* output,
                                             size_t output_size, cs_error* error) {
     if (!result || !output || (output_size < sizeof(cs_acquisition) &&
-                              output_size != offsetof(cs_acquisition, fgb_above_noise_db)))
+                              output_size != offsetof(cs_acquisition, fgb_above_noise_db) &&
+                              output_size != offsetof(cs_acquisition, fgb_capacity_rejections)))
         return status(error, CS_INVALID_ARGUMENT, "Invalid acquisition result or output buffer");
     std::memcpy(output, &result->acquisition, std::min(output_size, sizeof(cs_acquisition)));
     return status(error, CS_OK, "");
@@ -639,7 +642,8 @@ cs_status CS_CALL cs_worker_get_diagnostics(cs_worker* worker, cs_diagnostics* o
 cs_status CS_CALL cs_worker_get_acquisition(cs_worker* worker, cs_acquisition* output,
                                             size_t output_size, cs_error* error) {
     if (!worker || !output || (output_size < sizeof(cs_acquisition) &&
-                              output_size != offsetof(cs_acquisition, fgb_above_noise_db)))
+                              output_size != offsetof(cs_acquisition, fgb_above_noise_db) &&
+                              output_size != offsetof(cs_acquisition, fgb_capacity_rejections)))
         return status(error, CS_INVALID_ARGUMENT, "Worker acquisition buffer is too small or NULL");
     const std::unique_lock lock(worker->diagnostics_mutex, std::try_to_lock);
     if (!lock.owns_lock()) return status(error, CS_AGAIN, "DSP acquisition snapshot is being updated");

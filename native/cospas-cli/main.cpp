@@ -155,7 +155,8 @@ void emit_acquisition(const cs_acquisition& acquisition) {
         std::cout << "{\"channel\":" << n << ",\"frequencyOffsetHz\":" << channel.frequency_offset_hz
                   << ",\"levelDbfs\":" << channel.level_dbfs << '}';
     }
-    std::cout << "]}\n" << std::flush;
+    std::cout << "],\"fgbCapacityRejections\":" << acquisition.fgb_capacity_rejections
+              << ",\"sgbCapacityExceedances\":" << acquisition.sgb_capacity_exceedances << "}\n" << std::flush;
 }
 
 void emit_acquisition(const cs_result* result) {
@@ -523,6 +524,11 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
         check(cs_worker_finish(worker.get(), &error), error);
         while (!finished)
             if (!poll()) check(cs_worker_wait_ready(worker.get(), &error), error);
+        if (events) {
+            cs_acquisition acquisition{};
+            check(cs_worker_get_acquisition(worker.get(), &acquisition, sizeof(acquisition), &error), error);
+            emit_acquisition(acquisition);
+        }
         check(cs_worker_get_stats(worker.get(), &snapshot, sizeof(snapshot), &error), error);
         if (submitted_samples != bytes / 2 || snapshot.accepted_blocks != blocks + (filled ? 1u : 0u) ||
             snapshot.processed_blocks != snapshot.accepted_blocks || snapshot.discontinuities ||

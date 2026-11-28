@@ -116,6 +116,7 @@ struct DecodeDiagnostics {
     std::uint64_t sgb_candidates{};
     std::uint64_t sgb_quality_rejections{};
     std::uint64_t sgb_bch_rejections{};
+    std::uint64_t fgb_capacity_rejections{}, sgb_capacity_exceedances{};
     std::array<FgbTrial, 128> fgb_trials{};
     std::size_t fgb_trial_count{};
 };

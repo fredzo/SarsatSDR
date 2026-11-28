@@ -19,7 +19,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { detectionSegments } from "@sarsat/shared/spectrum-display";
 
 const colors = ["#50ef3c", "#50ef3c", "#50ef3c", "#50ef3c", "#50ef3c", "#50ef3c",
@@ -37,20 +37,37 @@ function Segment({ color, active }: { color: string; active: boolean }) {
   }]} />;
 }
 
-export function DetectionActivity({ generation, detections, maximum = 10 }: { generation: "FGB" | "SGB"; detections: number; maximum?: number }) {
+export function DetectionActivity({ generation, detections, maximum = 10, clipped, onResetClip }: {
+  generation: "FGB" | "SGB"; detections: number; maximum?: number; clipped: boolean; onResetClip: () => void;
+}) {
   const label = `${generation}: ${detections} new detections since the last update`;
-  return <View accessible accessibilityRole="progressbar" accessibilityLabel={label}
-    aria-valuemin={0} aria-valuemax={maximum} aria-valuenow={Math.min(detections, maximum)} style={styles.widget}>
-    <Text style={styles.text}>{generation}</Text>
-    <View style={styles.meter}>
-      {colors.map((color, index) => <Segment key={index} color={color} active={index < detectionSegments(detections, maximum)} />)}
+  return <View style={styles.widget}>
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={label}
+      aria-valuemin={0} aria-valuemax={maximum} aria-valuenow={Math.min(detections, maximum)} style={styles.activity}>
+      <Text style={styles.text}>{generation}</Text>
+      <View style={styles.meter}>
+        {colors.map((color, index) => <Segment key={index} color={color} active={index < detectionSegments(detections, maximum)} />)}
+      </View>
     </View>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${generation} CLP ${clipped ? "on" : "off"}`}
+      accessibilityHint="Long press to reset the capacity indicator" hitSlop={6} onLongPress={onResetClip}
+      accessibilityActions={[{ name: "activate", label: "Reset capacity indicator" }]}
+      onAccessibilityAction={event => { if (event.nativeEvent.actionName === "activate") onResetClip(); }}
+      style={[styles.clip, clipped && styles.clipOn]}>
+      <Text style={[styles.clipText, clipped && styles.clipTextOn]}>CLP</Text>
+    </Pressable>
   </View>;
 }
 
 const styles = StyleSheet.create({
   widget: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 6 },
+  activity: { flexDirection: "row", alignItems: "center", gap: 6 },
   meter: { flexDirection: "row", gap: 1 },
   segment: { width: 10, height: 7, borderRadius: 1, borderWidth: 1 },
   text: { fontFamily: "monospace", fontSize: 10, color: "#00ffff" },
+  clip: { width: 26, height: 14, alignItems: "center", justifyContent: "center",
+    borderWidth: 1, borderRadius: 2, borderColor: "#733333", backgroundColor: "#260b0b" },
+  clipOn: { borderColor: "#ff4949", backgroundColor: "#ff4949" },
+  clipText: { fontFamily: "monospace", fontSize: 8, lineHeight: 11, fontWeight: "700", color: "#b55b5b" },
+  clipTextOn: { color: "#300000" },
 });

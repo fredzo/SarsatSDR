@@ -20,6 +20,7 @@
 
 #include <cospas/decoder.hpp>
 #include "frontend_mixer.hpp"
+#include "candidate_activity.hpp"
 #include "dsp_tables.hpp"
 
 #include <fftw3.h>
@@ -381,8 +382,7 @@ public:
                     (1 - settings.fgb_average) * average[std::size_t(n)];
                 difference[std::size_t(n)] = power[std::size_t(n)] - average[std::size_t(n)];
             }
-            for (auto& channel : active_channels) {
-                if (channel.busy()) continue;
+            const auto candidate = [&] {
                 int best = 406;
                 float peak = -100;
                 for (int n = 406; n <= 1650; ++n) {
@@ -400,6 +400,11 @@ public:
                         best = n;
                     }
                 }
+                return std::pair{best, peak};
+            };
+            for (auto& channel : active_channels) {
+                if (channel.busy()) continue;
+                const auto [best, peak] = candidate();
                 diagnostics.fgb_max_peak_db = std::max(diagnostics.fgb_max_peak_db, peak);
                 if (peak >= settings.fgb_over_peak_db) {
                     ++diagnostics.fgb_candidates;
@@ -407,6 +412,9 @@ public:
                                   power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)), peak);
                 }
             }
+            if (std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
+                candidate().second >= settings.fgb_over_peak_db)
+                ++diagnostics.fgb_capacity_rejections;
             std::move(spectrum_buffer.begin() + 2048, spectrum_buffer.begin() + static_cast<std::ptrdiff_t>(available),
                       spectrum_buffer.begin());
             available -= 2048;
@@ -545,7 +553,7 @@ class SgbDecoder {
 public:
     SgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
         : settings(configuration), diagnostics(counters), fft(512), inverse(512) {}
-    void reset() { last_start = {}; }
+    void reset() { last_start = {}; activity.reset(); }
     void process(std::span<const Sample> signal, std::size_t block, std::uint64_t origin,
                  std::vector<Frame>& frames) {
         for (int n = 0; n < 512; ++n) fft.set(n, signal[block + std::size_t(n)]);
@@ -582,6 +590,7 @@ public:
             const auto previous = last_start[std::size_t(mode)];
             if (previous &&
                 std::abs(double(absolute_start) - double(*previous)) < 76800 * 0.8) continue;
+            if (activity.observe(origin + block)) ++diagnostics.sgb_capacity_exceedances;
             if (auto frame = despread(signal, start, mode == 1, best_frequency, best_score, settings, diagnostics)) {
                 frame->time_seconds = double(absolute_start) / 76800;
                 if (frame->bch_valid[0]) last_start[std::size_t(mode)] = absolute_start;
@@ -595,6 +604,7 @@ private:
     Fft fft, inverse;
     std::array<Sample, 512> spectrum{};
     std::array<std::optional<std::uint64_t>, 2> last_start{};
+    SgbCandidateActivity activity;
 };
 
 std::vector<Frame> decode_sgb(std::span<const Sample> input, const DecoderSettings& settings,
