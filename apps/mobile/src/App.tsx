@@ -33,6 +33,7 @@ import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileS
 import { startSchema, playbackConfiguration, type Frame, type Info, type Settings, type SpectrumEvent,
   type Diagnostics, type AcquisitionChannel, type ServerEvent } from "@sarsat/shared/protocol";
 import { beaconLocator, beaconPosition, geoUrl, googleMapsUrl, wazeUrl } from "@sarsat/shared/beacon-position";
+import { fftMaxDb } from "@sarsat/shared/spectrum-display";
 import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
@@ -882,6 +883,7 @@ export default function App() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [line, setLine] = useState<SpectrumEvent | null>(null);
+  const [fftTop, setFftTop] = useState(fftMaxDb);
   const [channels, setChannels] = useState<AcquisitionChannel[]>([]);
   const [sgbDetections, setSgbDetections] = useState(0);
   const previousSgbCandidates = useRef(0);
@@ -1111,6 +1113,7 @@ export default function App() {
   const activeIndex = activeFrame ? visibleEntries.findIndex(entry => entry.id === activeFrame.id) : -1;
   const frameCount = visibleEntries.length === entries.length ? String(entries.length) : `${visibleEntries.length}/${entries.length}`;
   const spectrum = (compact = false) => <Spectrum line={line} channels={channels} centerHz={session?.centerHz ?? center * 1e6}
+    fftTop={fftTop} onFftTopChange={setFftTop}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
     sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;

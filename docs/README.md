@@ -118,8 +118,14 @@ QR codes are generated locally, without Internet access.
 ![Real-time reception with moving waterfall, fading FFT peaks, and new decoded messages](images/waterfall.gif)
 
 The spectrum attacks quickly and lets peaks decay toward the noise floor over
-about three seconds. Its vertical range remains fixed at -150 to -110 dB;
-stronger peaks are clipped visually rather than changing the scale.
+about three seconds. Its default vertical range is **-150 to -110 dB**.
+The stacked **+ / -** buttons at the FFT's upper-right corner change the upper
+limit in 10 dB steps: -100, -90, -80, -70, and **-60 dB**, or back down to -110 dB.
+The lower limit stays at **-150 dB**. Use + in noisy environments to reveal bursts
+that would otherwise be clipped at the top. The scale is shared between Detection
+and Receiver while the app remains open, and resets to its default on app restart.
+This only changes the FFT display and candidate-marker positions, not receiver gain,
+decoder thresholds, or waterfall colors. Peaks above the selected limit remain clipped.
 Clipping at the top of this graph is **not** the same as saturation of the
 receiver's analog-to-digital converter.
 
@@ -684,6 +690,8 @@ Always check the group named in the dialog before confirming.
 | A signal is visible but no message appears | Correct center frequency; enabled FGB/SGB modes; system/invalid display filters; candidate and rejection diagnostics. A visible carrier does not guarantee decodable modulation. |
 | FGB audio is audible but BCH fails | Audio and decoding have different acceptance requirements. Inspect signal quality, gain, clipping, and BCH/header results. |
 | Many failures in a noisy location | Inspect clipped samples and active gain. Try a lower fixed gain with Front-End AGC off; compare the same captured I/Q before changing advanced decoder parameters. |
+| FFT trace is clipped at its upper edge | Use the FFT's + button to raise its upper display limit, up to -60 dB. This does not fix ADC clipping or change receiver gain. |
+| USB overflow or tuner PLL lock failures only through a hub | Compare direct connection, a short data cable, and a powered high-speed USB 2.0 hub with other peripherals disconnected. Hub power, cabling, and USB compatibility are possible causes, not a confirmed diagnosis. Lost I/Q cannot be repaired by changing the FFT scale; tuner PLL lock is also unrelated to decoder PLL Alpha/Beta settings. |
 | Bundled example produces no visible frames | Use its validated profile and check Filter system frames; several examples contain ORB or SYSTM traffic. |
 | Message has no map position | The message may not encode a usable position. Check which frame supplied the currently displayed map coordinates. |
 | Detail is blank or reports a network error | The external service needs Internet access. Use locally decoded fields in Frames meanwhile. |

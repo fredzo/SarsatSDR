@@ -24,9 +24,10 @@ import { AlphaType, Canvas, Circle, ColorType, DashPathEffect, Fill, FilterMode,
   Path, Shader, Skia, Text as SkiaText, matchFont, vec, type SkImage } from "@shopify/react-native-skia";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
 import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
-  persistSpectrum, fftMinDb, fftMaxDb, fftOrdinate, spectrumColors as colors,
+  persistSpectrum, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
+import { FftScaleControls } from "./FftScaleControls";
 
 const font = matchFont({ fontFamily: "monospace", fontSize: 11 });
 const waterfallShader = Skia.RuntimeEffect.Make(`
@@ -66,10 +67,11 @@ function Waterfall({ frame, width, speed, height }: { frame: WaterfallFrame | nu
   </Canvas>;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, compact = false }: {
+export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
+  fftTop: number; onFftTopChange: (top: number) => void;
   compact?: boolean;
 }) {
   const startHz = line?.startHz ?? centerHz - 50000;
@@ -142,12 +144,10 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   }
 
   const plot = width - 48;
-  const top = fftMaxDb;
+  const top = fftTop;
   const ordinate = (level: number) => fftOrdinate(level, top, fftHeight);
   const abscissa = (fraction: number) => 40 + fraction * plot;
-  const labelStep = compact && top - fftMinDb > 50 ? 20 : 10;
-  const levels = Array.from({ length: Math.floor((top - fftMinDb) / labelStep) + 1 },
-    (_, n) => top - n * labelStep);
+  const levels = fftLabels(top, compact);
   const grid = useMemo(() => {
     const path = Skia.PathBuilder.Make();
     if (width <= 0) return path.detach();
@@ -212,6 +212,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
             color={candidateColors[channel.channel]} />;
         })}
       </Canvas>
+      <FftScaleControls top={fftTop} onChange={onFftTopChange} />
     </View>
     <View style={[styles.waterfallWrap, compact && styles.compactWaterfall]} onLayout={compact ? event => {
       setCompactWaterfallHeight(Math.max(0, event.nativeEvent.layout.height - 1));

@@ -20,7 +20,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { averageSpectrum, persistSpectrum, detectionSegments, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
+import { averageSpectrum, persistSpectrum, detectionSegments, adjustFftMaxDb, fftLabels, fftMaxDb, fftOrdinate, WaterfallBuffer, waterfallBins, waterfallRows } from "@sarsat/shared/spectrum-display";
 import { nativeEventSchema, type SpectrumEvent } from "@sarsat/shared/protocol";
 
 test("FGB meter fills proportionally to the candidate limit and saturates at ten LEDs", () => {
@@ -61,6 +61,31 @@ test("FFT clips strong and calibrated peaks at -110 dB without moving quieter or
   assert.ok(fftOrdinate(-150, fftMaxDb, height) > fftOrdinate(-130, fftMaxDb, height));
 });
 
+test("FFT range changes by ten dB and stops at both upper-limit bounds", () => {
+  let top = fftMaxDb;
+  const increasing = [top];
+  for (let n = 0; n < 7; ++n) increasing.push(top = adjustFftMaxDb(top, 1));
+  assert.deepEqual(increasing, [-110, -100, -90, -80, -70, -60, -60, -60]);
+  const decreasing = [top];
+  for (let n = 0; n < 7; ++n) decreasing.push(top = adjustFftMaxDb(top, -1));
+  assert.deepEqual(decreasing, [-60, -70, -80, -90, -100, -110, -110, -110]);
+});
+
+test("Expanded FFT reveals previously clipped bursts while preserving its floor and both endpoint labels", () => {
+  for (const top of [-110, -100, -90, -80, -70, -60]) {
+    assert.equal(fftOrdinate(top, top, 230), 12);
+    assert.equal(fftOrdinate(-150, top, 230), 212);
+    for (const compact of [false, true]) {
+      const labels = fftLabels(top, compact);
+      assert.equal(labels[0], top);
+      assert.equal(labels[labels.length - 1], -150);
+      assert.ok(labels.every((value, n) => n === 0 || value < labels[n - 1]));
+    }
+  }
+  assert.equal(fftOrdinate(-90, -110, 230), fftOrdinate(-100, -110, 230));
+  assert.ok(fftOrdinate(-90, -60, 230) < fftOrdinate(-100, -60, 230));
+  assert.deepEqual(fftLabels(-60, true), [-60, -80, -100, -120, -140, -150]);
+});
 test("FFT attacks immediately, then returns near noise in about three seconds regardless of update cadence", () => {
   const peak = persistSpectrum([-104, -131], [-130, -132], .1);
   assert.deepEqual(peak, [-104, -131]);

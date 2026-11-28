@@ -21,9 +21,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
 import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
-  persistSpectrum, fftMinDb, fftMaxDb, fftOrdinate, spectrumColors as colors,
+  persistSpectrum, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
+import { FftScaleControls } from "./FftScaleControls";
 
 function shader(gl: WebGL2RenderingContext, type: number, source: string) {
   const result = gl.createShader(type);
@@ -38,10 +39,11 @@ function shader(gl: WebGL2RenderingContext, type: number, source: string) {
   return result;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, compact = false }: {
+export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fftTop, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
+  fftTop: number; onFftTopChange: (top: number) => void;
   compact?: boolean;
 }) {
   const startHz = line?.startHz ?? centerHz - 50000;
@@ -172,7 +174,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (width <= 48 || height <= 30) return;
       ctx.font = "11px monospace";
-      const top = fftMaxDb;
+      const top = fftTop;
       const ordinate = (level: number) => fftOrdinate(level, top, height);
       const abscissa = (fraction: number) => 40 + fraction * (width - 48);
       ctx.fillStyle = colors.background;
@@ -197,11 +199,11 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       ctx.strokeStyle = colors.grid;
       ctx.fillStyle = colors.labels;
       ctx.setLineDash([3, 3]);
-      const labelStep = compact && top - fftMinDb > 50 ? 20 : 10;
+      const labels = new Set(fftLabels(top, compact));
       for (let db = top; db >= fftMinDb; db -= 5) {
         const y = ordinate(db);
         ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(width - 8, y); ctx.stroke();
-        if ((top - db) % labelStep === 0) ctx.fillText(String(db), 4, y + 4);
+        if (labels.has(db)) ctx.fillText(String(db), 4, y + 4);
       }
       for (let n = 0; n <= 10; n++) {
         const x = abscissa(n / 10);
@@ -249,7 +251,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     draw();
     const observer = new ResizeObserver(draw); observer.observe(canvas);
     return () => observer.disconnect();
-  }, [line, channels, centerHz, average, calibrationDb, epoch, compact]);
+  }, [line, channels, centerHz, average, calibrationDb, epoch, compact, fftTop]);
 
   const mono = "Consolas,monospace";
   return <section style={{ margin: compact ? 0 : "0 18px", flex: compact ? 1 : undefined, minHeight: 0, display: "flex", flexDirection: "column", background: colors.panel, border: `1px solid ${colors.border}`, borderRadius: 3, overflow: "hidden" }}
@@ -263,6 +265,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       {!compact && <span style={{ textAlign: "right" }}>{relative ? "Relative level · WAV" : `Estimated dBm · offset ${calibrationDb.toFixed(1)} dB`}</span>}</div>
     <div style={{ position: "relative", flex: compact ? 64 : "0 0 230px", minHeight: 0 }}>
       <canvas ref={fft} style={{ display: "block", position: "absolute", width: "100%", height: "100%" }} aria-label="Measured FFT spectrum" />
+      <FftScaleControls top={fftTop} onChange={onFftTopChange} />
     </div>
     <div style={{ display: "flex", flex: compact ? 36 : undefined, minHeight: 0, borderTop: `1px solid ${colors.separator}`, background: "#000" }}>
       <span style={{ width: 40, padding: "8px 3px", boxSizing: "border-box", color: colors.labels, font: `9px ${mono}`,

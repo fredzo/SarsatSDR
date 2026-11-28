@@ -124,6 +124,18 @@ export function persistSpectrum(levels: number[], previous: number[], elapsed: n
 }
 
 export const fftMinDb = -150, fftMaxDb = -110;
+export const fftMaxLimitDb = -60;
+
+export function adjustFftMaxDb(top: number, direction: -1 | 1) {
+  return Math.max(fftMaxDb, Math.min(fftMaxLimitDb, top + direction * 10));
+}
+
+export function fftLabels(top: number, compact: boolean) {
+  const step = compact && top - fftMinDb > 50 ? 20 : 10;
+  const labels = Array.from({ length: Math.floor((top - fftMinDb) / step) + 1 }, (_, n) => top - n * step);
+  if (labels[labels.length - 1] !== fftMinDb) labels.push(fftMinDb);
+  return labels;
+}
 
 export function fftOrdinate(level: number, top: number, height: number) {
   return 12 + Math.max(0, Math.min(1, (top - level) / (top - fftMinDb))) * Math.max(0, height - 30);
