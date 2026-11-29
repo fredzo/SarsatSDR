@@ -47,7 +47,7 @@ int main(void) {
     CHECK(cs_config_init(&config, sizeof(config) - 1, &error) == CS_INVALID_ARGUMENT);
     CHECK(error.code == CS_INVALID_ARGUMENT && error.message[0]);
     CHECK(cs_config_init(&config, sizeof(config), &error) == CS_OK);
-    CHECK(config.fgb_max_candidates == 10 && config.sgb_max_errors == 6);
+    CHECK(config.fgb_max_candidates == 5 && config.sgb_max_errors == 6);
     config.center_frequency_hz = NAN;
     CHECK(cs_decode_iq(&config, CS_IQ_CF32, 230400, NULL, 0, &result, &error) == CS_INVALID_ARGUMENT);
     CHECK(cs_config_init(&config, offsetof(cs_config, center_frequency_hz), &error) == CS_OK);
@@ -75,7 +75,7 @@ int main(void) {
     config.fgb_excluded_bands[0].deviation_hz = 2000;
     CHECK(cs_decode_iq(&config, CS_IQ_CF32, 230400, NULL, 0, &result, &error) == CS_INVALID_ARGUMENT);
     CHECK(cs_config_init(&config, offsetof(cs_config, fgb_excluded_band_count), &error) == CS_OK);
-    CHECK(config.fgb_max_candidates == 10 && config.fgb_excluded_band_count == 1);
+    CHECK(config.fgb_max_candidates == 5 && config.fgb_excluded_band_count == 1);
     CHECK(cs_decode_iq(&config, CS_IQ_CF32, 230400, NULL, 0, &result, &error) == CS_OK);
     cs_result_destroy(result);
     result = NULL;

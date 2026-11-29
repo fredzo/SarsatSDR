@@ -48,7 +48,7 @@ test("Saved app preferences round-trip all receiver, decoder, display and player
   assert.ok(saved.settings);
   const { fgbMaxCandidates: _limit, ...legacySettings } = saved.settings;
   const migrated = appPreferencesSchema.parse({ ...saved, settings: legacySettings });
-  assert.equal(migrated.settings?.fgbMaxCandidates, 10);
+  assert.equal(migrated.settings?.fgbMaxCandidates, 5);
   assert.equal(migrated.settings?.fgbOverPeakDb, 17);
   assert.equal("device" in saved, false, "Legacy USB addresses must not survive loading or saving");
   for (const invalid of [{ center: 99 }, { gain: 12 }, { average: 0 }, { waterfallSpeed: 5 },

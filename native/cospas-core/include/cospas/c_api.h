@@ -99,7 +99,7 @@ typedef struct cs_config {
     uint32_t show_fgb_bch_failures; /* ABI v1 tail extension; older configurations use 0. */
     uint32_t fgb_normal; /* ABI v1 tail extension; older configurations enable both FGB modes. */
     uint32_t fgb_self_test;
-    int32_t fgb_max_candidates; /* ABI v2 tail extension, 1..20; older configurations use 10. */
+    int32_t fgb_max_candidates; /* ABI v2 tail extension, 1..20; older configurations use 5. */
     uint32_t fgb_excluded_band_count; /* ABI v2 tail extension, 0..6; older configurations exclude no bands. */
     cs_fgb_frequency_band fgb_excluded_bands[6];
     double center_frequency_hz; /* ABI v2 tail extension; zero means unknown RF reference. */

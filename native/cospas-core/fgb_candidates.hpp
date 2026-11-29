@@ -42,11 +42,10 @@ public:
 
     FgbCandidates(const std::array<float, 2048>& power, const std::array<float, 2048>& rise,
                   const DecoderSettings& settings)
-        : rise_(rise), settings_(settings) {
-        std::array<double, 2048> energy{};
+        : power_(power), rise_(rise), settings_(settings) {
         std::array<int, 2049> elevated{};
         for (std::size_t n = 0; n < power.size(); ++n) {
-            energy[n] = std::pow(10.0, power[n] / 10.0);
+            energy_[n] = std::pow(10.0, power[n] / 10.0);
             // Catch a common rise before its first random peaks fill the decoder budget.
             elevated[n + 1] = elevated[n] + (rise[n] >= std::max(3.0f, settings.fgb_over_peak_db - 12));
         }
@@ -54,10 +53,7 @@ public:
         for (int n = first; n <= last; ++n) {
             wide[n] = elevated[n + 51] - elevated[n - 50] >= 61;
             if (!wide[n]) continue;
-            // Exclude the Blackman main lobe from the local spectral floor.
-            double floor = 0;
-            for (int delta = 9; delta <= 24; ++delta) floor += energy[n - delta] + energy[n + delta];
-            broadband_[n] = power[n] - 10 * std::log10(floor / 32) < 15;
+            broadband_[n] = local_peak_db(n) < strong_peak_db;
         }
         for (int n = first; n <= last;) {
             if (!wide[n]) { ++n; continue; }
@@ -74,7 +70,7 @@ public:
         }
     }
 
-    Peak select(std::span<const Occupied> occupied, bool congested) const {
+    Peak select(std::span<const Occupied> occupied, bool congested, bool strong_only = false) const {
         Peak best;
         float best_score = -100;
         for (int n = first; n <= last; ++n) {
@@ -87,6 +83,7 @@ public:
                 continue;
             const auto peak = rise_[n];
             if (!(rise_[n - 40] < peak && rise_[n + 40] < peak)) continue;
+            if (strong_only && (peak < settings_.fgb_over_peak_db || local_peak_db(n) < strong_peak_db)) continue;
             if (congested && broadband_[n]) {
                 const auto trials = std::count_if(occupied.begin(), occupied.end(), [&](const auto& other) {
                     return other.broadband && other.frequency >= (begin_[n] - 1023 - 50) * bin_hz &&
@@ -110,6 +107,15 @@ public:
     }
 
 private:
+    static constexpr float strong_peak_db = 15;
+
+    double local_peak_db(int bin) const {
+        // Exclude the Blackman main lobe from the local spectral floor.
+        double floor = 0;
+        for (int delta = 9; delta <= 24; ++delta) floor += energy_[bin - delta] + energy_[bin + delta];
+        return power_[bin] - 10 * std::log10(floor / 32);
+    }
+
     float nominal_bonus(double frequency) const {
         if (settings_.center_frequency_hz == 0) return 0;
         const double rf = settings_.center_frequency_hz + frequency;
@@ -118,8 +124,10 @@ private:
         return float(3 * std::max(0.0, 1 - distance / 1500));
     }
 
+    const std::array<float, 2048>& power_;
     const std::array<float, 2048>& rise_;
     const DecoderSettings& settings_;
+    std::array<double, 2048> energy_{};
     std::array<bool, 2048> broadband_{};
     std::array<int, 2048> begin_{}, end_{};
 };

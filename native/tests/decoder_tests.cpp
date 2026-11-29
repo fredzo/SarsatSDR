@@ -73,6 +73,8 @@ void fgb_candidate_admission() {
         settings.fgb_max_candidates = limit;
         cospas::FgbCandidates candidates(power, rise, settings);
         std::vector<cospas::FgbCandidates::Occupied> occupied;
+        require(candidates.select(occupied, true, true).rise < 15,
+                "Diffuse broadband peaks qualified for FGB CLP");
         for (int n = 0; n < std::max(1, limit / 5); ++n) {
             const auto peak = candidates.select(occupied, true);
             require(peak.rise >= 15 && peak.broadband, "Broadband exploration was disabled");
@@ -108,11 +110,50 @@ void fgb_candidate_admission() {
     require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin == 1100,
             "An unknown RF reference was treated as a nominal acquisition center");
 }
+
+void fgb_capacity_peaks() {
+    cospas::DecoderSettings settings;
+    std::array<float, 2048> power, rise;
+    power.fill(-50);
+    rise.fill(0);
+    power[1000] = -40;
+    rise[1000] = 45;
+    power[1400] = -30;
+    rise[1400] = 20;
+    const cospas::FgbCandidates candidates(power, rise, settings);
+    const auto weak = candidates.select({}, true);
+    require(weak.bin == 1000 && !weak.broadband,
+            "Fixture must select a weak local peak without a broadband classification");
+    const auto strong = candidates.select({}, true, true);
+    require(strong.bin == 1400, "A larger temporal rise masked a missed strong local peak");
+    const std::array occupied{cospas::FgbCandidates::Occupied{strong.frequency(), false}};
+    require(candidates.select(occupied, true).rise >= settings.fgb_over_peak_db,
+            "Weak local peaks must remain eligible for normal acquisition");
+    require(candidates.select(occupied, true, true).rise < settings.fgb_over_peak_db,
+            "A weak rejected peak qualified for CLP or an occupied carrier was counted twice");
+    settings.fgb_excluded_bands.push_back({strong.frequency(), 1000});
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true, true).rise < settings.fgb_over_peak_db,
+            "A strong PRE-excluded peak qualified for CLP");
+    settings.fgb_excluded_bands.clear();
+    power.fill(0);
+    rise.fill(0);
+    rise[1000] = 30;
+    for (const float contrast : {14.99f, 15.0f, 15.01f}) {
+        power[1000] = contrast;
+        const auto peak = cospas::FgbCandidates(power, rise, settings).select({}, true, true);
+        require((peak.rise >= settings.fgb_over_peak_db) == (contrast >= 15),
+                "FGB CLP local-contrast threshold is not 15 dB inclusive");
+    }
+    rise[1000] = settings.fgb_over_peak_db - .1f;
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true, true).rise < settings.fgb_over_peak_db,
+            "Local contrast bypassed the normal temporal-rise threshold");
+}
 }
 
 int main() {
     try {
         fgb_candidate_admission();
+        fgb_capacity_peaks();
         cospas::SgbCandidateActivity activity;
         constexpr std::uint64_t warmup = 3 * 76800;
         for (std::uint64_t sample = 0; sample < warmup; sample += 100)

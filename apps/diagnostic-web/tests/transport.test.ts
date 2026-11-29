@@ -274,7 +274,7 @@ test("UI command validation preserves native defaults and constrains sample acce
   assert.equal(startSchema.safeParse({ ...command, bus: 1 }).success, false);
   assert.equal(startSchema.safeParse({ ...command, settings: { ...settings, sgbThreshold: 513 } }).success, false);
   assert.equal(startSchema.safeParse({ ...command, settings: { ...settings, sgbThreshold: 0 } }).success, true);
-  assert.equal(settings.fgbMaxCandidates, 10);
+  assert.equal(settings.fgbMaxCandidates, 5);
   assert.equal(settings.sgbMaxErrors, 6);
   const tuned = { ...settings, fgbZeta: .03, fgbAverage: .15, fgbRuntimeMs: 575, fgbMaxCandidates: 20, fgbMaxErrors: 1, fgbHeaderErrors: 2, fgbBch2MaxErrors: 1,
     sgbFilter: .25, sgbFrequencyGain: 1.75, sgbFeedback: 3, sgbMaxErrors: 2, searchDepth: 5 };

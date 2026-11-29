@@ -421,7 +421,7 @@ public:
             }
             if (base + block.size() >= 3 * 230400 &&
                 std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
-                candidate().rise >= settings.fgb_over_peak_db)
+                candidates.select(std::span(occupied).first(count), congested, true).rise >= settings.fgb_over_peak_db)
                 ++diagnostics.fgb_capacity_rejections;
             std::move(spectrum_buffer.begin() + 2048, spectrum_buffer.begin() + static_cast<std::ptrdiff_t>(available),
                       spectrum_buffer.begin());

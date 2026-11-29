@@ -32,7 +32,7 @@ const settingsFields = z.object({
   fgbAlpha: finite.nonnegative(), fgbBeta: finite.nonnegative(),
   fgbZeta: finite.nonnegative(), fgbAverage: finite.min(0).max(1),
   fgbRuntimeMs: z.number().int().positive(),
-  fgbMaxCandidates: z.number().int().min(1).max(20).default(10),
+  fgbMaxCandidates: z.number().int().min(1).max(20).default(5),
   fgbExcludedBands: z.array(fgbFrequencyBandSchema).max(6).default([]),
   fgbMaxErrors: z.number().int().min(0).max(3),
   fgbHeaderErrors: z.number().int().min(0).max(3),

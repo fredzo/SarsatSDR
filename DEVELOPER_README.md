@@ -65,7 +65,7 @@ from the command line without a graphical interface.
   are reversible without losing stored frames or excluding them from exports.
   Six center-relative FGB frequency filters support application-side filtering or
   pre-decoder candidate exclusion; see the [application guide](docs/README.md#settings)
-  for frequencies and defaults. FGB max candidates defaults to 10; its ten-LED meter
+  for frequencies and defaults. FGB max candidates defaults to 5; its ten-LED meter
   scales proportionally to the configured limit.
 - Acquisition spinner and a default 50 s FGB countdown, restarted by each
   valid unfiltered non-orbitographic FGB frame. Optional `Orbito countdown`
@@ -590,7 +590,7 @@ acquisition arrays can contain up to 20 simultaneous FGB channels,
 with corresponding telemetry, FFT markers, and FM audio selection.
 Acquisition getters recognize legacy 10-channel layouts by output size and preserve
 their channel, noise and capacity-counter offsets.
-The FGB "max candidates" setting is saved in Settings: 10 by default,
+The FGB "max candidates" setting is saved in Settings: 5 by default,
 from 1 to 20, applying to reception and playback, including with a validated profile.
 On the command line: `--fgb-max-candidates N`.
 `--fgb-exclude-band OFFSET_HZ DEVIATION_HZ` excludes candidate frequencies in an
@@ -614,6 +614,10 @@ Outside predicted saturation, the original peak ranking and 2.8125 kHz exclusion
 remain unchanged. Existing decodes, thresholds, PLL/BCH and SGB processing are not
 interrupted or modified. Under congestion this is an admission trade-off, not a
 guarantee of recovering every weak signal under an interferer or RF clipping.
+FGB capacity rejections require a missed eligible candidate at least 15 dB above
+the mean local spectral power at offsets +/-9..24 FFT bins (excluding the main
+lobe), in addition to the normal temporal-rise threshold. Weak or diffuse
+rejections do not light FGB CLP; candidate admission and SGB CLP are unchanged.
 FFTW plans require plan creation and batch calls to be serialized.
 
 ## ✅ Validation

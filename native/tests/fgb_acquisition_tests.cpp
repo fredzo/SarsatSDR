@@ -70,7 +70,11 @@ std::vector<cospas::Sample> signal(bool broadband, float amplitude, double frequ
     return samples;
 }
 
-struct Reception { std::vector<cospas::Frame> frames; int peak_slots{}; };
+struct Reception {
+    std::vector<cospas::Frame> frames;
+    int peak_slots{};
+    std::uint64_t capacity_rejections{};
+};
 
 Reception receive(std::span<const cospas::Sample> samples, int limit, double center, std::size_t chunk,
                   std::uint32_t sample_rate = rate) {
@@ -87,6 +91,7 @@ Reception receive(std::span<const cospas::Sample> samples, int limit, double cen
             [](const auto& channel) { return channel.active; })));
     }
     stream.finish(result.frames);
+    result.capacity_rejections = stream.diagnostics().fgb_capacity_rejections;
     return result;
 }
 }
@@ -100,6 +105,21 @@ int main(int argc, char** argv) {
             std::cout << "Broadband limit " << limit << ": " << received.peak_slots << " slots\n";
             require(received.peak_slots < limit, "Broadband noise exhausted every decoder");
             require(received.frames.empty(), "Broadband noise produced a valid frame");
+        }
+        {
+            auto input = interference;
+            for (std::size_t n = 3 * rate; n < 7 * rate / 2; ++n) {
+                const double t = double(n - 3 * rate) / rate;
+                const float amplitude = float(.025 * (1 - std::cos(std::numbers::pi * std::min(1.0, t / .02))));
+                input[n] += std::polar(amplitude, float(std::remainder(2 * std::numbers::pi * -16000 * t,
+                                                                     2 * std::numbers::pi)));
+            }
+            const auto full = receive(input, 1, 406050000, 1600);
+            const auto spare = receive(input, 2, 406050000, 1600);
+            require(full.peak_slots == 1 && spare.peak_slots == 2,
+                    "Weak rejection fixture must admit another candidate when a slot is available");
+            require(full.capacity_rejections == 0,
+                    "Diffuse interference rejected by an occupied decoder triggered FGB CLP");
         }
         const auto mixed = signal(true, .15f);
         for (const std::size_t chunk : {std::size_t(1600), std::size_t(4093)}) {

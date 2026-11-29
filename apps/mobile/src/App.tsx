@@ -834,7 +834,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [frequencyFiltersOpen, setFrequencyFiltersOpen] = useState(false);
-  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(10);
+  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(5);
   const [recordingFile, setRecordingFile] = useState<string | null>(null);
   const [lastRecording, setLastRecording] = useState("");
   const [recordingPending, setRecordingPending] = useState(false);
@@ -1144,7 +1144,7 @@ export default function App() {
     onFgbClipReset={() => resetCapacityIndicator("fgb")}
     onSgbClipReset={() => resetCapacityIndicator("sgb")}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
-    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 10} compact={compact}
+    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;
   const frameActions = <View style={[s.row, { padding: 8 }]}>
     <View style={s.fill}><Text style={[s.h3, { marginBottom: 0 }]}>FRAMES ({frameCount})</Text>

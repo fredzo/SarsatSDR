@@ -82,7 +82,7 @@ struct DecoderSettings {
     bool show_fgb_bch_failures{false};
     bool fgb_normal{true};
     bool fgb_self_test{true};
-    int fgb_max_candidates{10};
+    int fgb_max_candidates{5};
     struct FgbFrequencyBand { double offset_hz{}, deviation_hz{}; };
     std::vector<FgbFrequencyBand> fgb_excluded_bands;
     double center_frequency_hz{}; // Zero means the absolute RF reference is unknown.
