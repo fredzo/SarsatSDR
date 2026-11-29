@@ -622,11 +622,15 @@ Normal FGB synchronization still completes at 3900 discriminator samples. If it
 fails, only a candidate observed at least 15 dB above its local spectral floor
 can try one late-header recovery. Peak quality is monitored within +/-4 FFT bins
 of the initial coarse frequency, so an early carrier flank does not mask a later
-resolved peak. The buffered 24-bit header must match exactly
-and its normal/self-test mode must be enabled. A sliding phase buffer retains PLL
+resolved peak. Complete 24-bit headers are searched progressively until about
+600 ms after admission, allowing preamble starts up to roughly 540 ms. Each offset is
+searched once; normal synchronization is not repeated. The header must match
+exactly and its normal/self-test mode must be enabled. A sliding phase buffer retains PLL
 state and absolute preamble timing; engineering traces stay within 4400 values.
-The trial can extend only to finish the payload, with an 800 ms total cap from
-original admission. BCH-1 is checked as soon as available, even when failed
+The total trial cap is 900 ms from original admission; a strong carrier without
+a matching header is released after the approximately 600 ms search deadline.
+These limits are evaluated on processing blocks of approximately 6.94 ms.
+BCH-1 is checked as soon as available, even when failed
 frames are shown; invalid or over-limit BCH-1 stops the extension immediately.
 Normal header/BCH limits, short user RunTime values, PRE exclusions, candidate
 budgets and SGB processing remain unchanged. See [real-fgb](samples/real-fgb.md).

@@ -95,9 +95,12 @@ traces exceed the current UI protocol's 4400-value bound.
 
 ## Implemented bounded recovery
 
-The existing fast path for normal bursts is unchanged. On failure, search the already
-buffered phase for a later complete 24-bit preamble/sync header, rather than
-assuming its position relative to the first energy rise.
+The existing fast path for normal bursts is unchanged. On failure, progressively
+search buffered phase for a later complete 24-bit preamble/sync header, rather
+than assuming its position relative to the first energy rise. The search ends
+around 600 ms after admission and accepts header starts up to roughly 540 ms;
+each offset is examined only once. Limits are evaluated on processing blocks of
+approximately 6.94 ms.
 
 Only a candidate observed at least 15 dB above its surrounding spectral power
 qualifies for extra time, with an exact 24-bit header and an enabled frame mode.
@@ -106,8 +109,9 @@ an early, still-weak carrier edge must not prevent a later resolved peak from
 qualifying. The crop also decodes without explicit noise preroll.
 The phase buffer is rebased once, retaining PLL state, absolute timing and
 bit-start alignment, then only the missing payload is collected. The total trial
-cap is 800 ms from original admission; this recording needs about 680 ms, not an
-unconditional 950 ms.
+cap is 900 ms from original admission; this recording still needs only about
+680 ms. A strong carrier without a matching header is released at the search
+deadline instead of holding a slot for the entire 900 ms.
 
 The buffer/engineering traces remain within the existing 4400-value contract.
 BCH-1 is validated as soon as available. An invalid or over-limit BCH-1 stops
@@ -118,6 +122,7 @@ unchanged. Neither this payload nor its frequency is hard-coded into the engine.
 Regression coverage includes the exact word in batch/stream/worker modes and
 real-time JSONL playback, engineering-trace bounds/alignment, reset during an
 extension, short/long delayed frames, spectral masking, disabled/damaged headers,
-early BCH rejection, the 800 ms bound and short configured RunTime. Existing
+early BCH rejection, the 600 ms header-search/900 ms total bounds, reset while
+waiting for a header, and short configured RunTime. Existing
 weak/off-grid, adjacent-carrier, broadband/SGB interference and validated-capture
 regressions remain in place.

@@ -221,6 +221,7 @@ public:
         start_ = sample;
         runtime_ms_ = float(settings_.fgb_runtime_ms);
         count_ = 0;
+        next_header_offset_ = 1200;
         nco_phase_ = 0;
         phase_ = 0;
         frequency_error_ = 0;
@@ -254,12 +255,18 @@ public:
         }
         if (!late_) {
             if (count_ < 3900) return {};
-            auto frame = synchronize();
-            if (frame || !strong_ || !recover_late_header()) {
-                runtime_ms_ = -1;
-                return frame;
+            if (count_ == 3900) {
+                auto frame = synchronize();
+                if (frame || !strong_) {
+                    runtime_ms_ = -1;
+                    return frame;
+                }
+                runtime_ms_ = float(1000.0 * double(late_trial_samples - count_) / 7200);
             }
-            runtime_ms_ = float(1000.0 * double(late_trial_samples - count_ - discarded_) / 7200);
+            if (!recover_late_header()) {
+                if (count_ >= late_header_deadline) runtime_ms_ = -1;
+                return {};
+            }
         }
         if (!late_bch_checked_ && count_ >= late_header_offset + 106 * 18) {
             const auto bits = slice(late_header_offset, 106);
@@ -277,7 +284,8 @@ public:
     }
 private:
     static constexpr std::size_t late_header_offset = 1152;
-    static constexpr std::size_t late_trial_samples = 800 * 7200 / 1000;
+    static constexpr std::size_t late_trial_samples = 900 * 7200 / 1000;
+    static constexpr std::size_t late_header_deadline = late_trial_samples - (144 - 24) * 18;
 
     float sync_score(std::size_t offset) const {
         float score = 0;
@@ -303,8 +311,9 @@ private:
     bool recover_late_header() {
         std::size_t best = 0;
         float score = 0;
-        for (std::size_t offset = 1200;
-             offset + 24 * 18 <= count_ && offset + 144 * 18 <= late_trial_samples; ++offset) {
+        for (; next_header_offset_ + 24 * 18 <= count_ &&
+               next_header_offset_ + 144 * 18 <= late_trial_samples; ++next_header_offset_) {
+            const auto offset = next_header_offset_;
             const auto bits = slice(offset, 24);
             bool self_test = false;
             if (header_errors(bits, self_test) != 0 ||
@@ -400,6 +409,7 @@ private:
     float phase_{}, frequency_error_{}, frequency_average_{};
     std::uint64_t start_{};
     std::size_t count_{}, discarded_{}, late_frame_bits_{144};
+    std::size_t next_header_offset_{1200};
     std::array<Sample, 1600> mixed_{};
     std::array<Sample, 400> stage1_{};
     std::array<Sample, 100> stage2_{};
