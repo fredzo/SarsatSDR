@@ -38,7 +38,7 @@ import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
 import { countryStatus, fitExtraFields, formatFieldFrequencies, frameBadgeFontSize, frameDetailType, frameSummary,
-  frameTableFontSize, frameTableHeaders, frameTableLayout, headerStatus, receivedTime } from "./frame-summary";
+  frameTableFontSize, frameTableLayout, headerStatus, receivedTime } from "./frame-summary";
 import type { Transport } from "./transport-types";
 import { AcquisitionSpinner, type CountdownStart } from "./AcquisitionSpinner";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema, type ReceptionPreferences } from "./reception-preferences";
@@ -563,8 +563,8 @@ const FrameRow = memo(function FrameRow({ entry, index, locator, country, widths
         <Text style={[s.td, s.mono, { paddingHorizontal: 0, paddingVertical: 0 }]}>{country.short}</Text>}
       {locator !== "—" && <MapPin size={14} color="#409cff" accessibilityLabel="Frame has coordinates" />}
     </View>
-    <Text style={[s.td, s.mono, cell, { width: widths[6] }]}>{locator}</Text>
-    <View style={[s.tableBadges, cell, { width: widths[7] }]}>{bchBadges(entry.frame, true)}</View>
+    {compact && <Text style={[s.td, s.mono, cell, { width: widths[6] }]}>{locator}</Text>}
+    <View style={[s.tableBadges, cell, { width: widths[widths.length - 1] }]}>{bchBadges(entry.frame, true)}</View>
   </Pressable>;
 });
 const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidth, compact = false, filtered = false }: {
@@ -594,7 +594,7 @@ const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidt
     return { entry, index, locator, country, countryUnknown: country.unknown, values, bch: entry.frame.bch.map((_, n) => bchStatus(entry.frame, n, true).text) };
   }).reverse(), [entries, compact]);
   const layout = useMemo(() => glyphWidth === null || tableWidth === 0 ? null
-    : frameTableLayout(tableRows, glyphWidth, tableWidth), [tableRows, glyphWidth, tableWidth]);
+    : frameTableLayout(tableRows, glyphWidth, tableWidth, compact), [tableRows, glyphWidth, tableWidth, compact]);
   const renderRow = useCallback(({ item }: { item: { entry: Entry; locator: string; country: ReturnType<typeof countryStatus>; index: number } }) =>
     layout && <FrameRow {...item} widths={layout.widths} padding={layout.padding}
       selected={active?.id === item.entry.id} compact={compact} select={select} />,
@@ -604,7 +604,7 @@ const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidt
       <Text style={s.empty}>{filtered ? "Change display filters in Settings to show stored frames." : "Start the receiver or play an I/Q capture."}</Text></View> :
       layout && <ScrollView horizontal style={s.fill} contentContainerStyle={{ minWidth: "100%" }}>
         <View style={{ minWidth: "100%", width: layout.widths.reduce((a, b) => a + b, 0), flex: 1 }}>
-          <View style={[s.tr, s.th]}>{frameTableHeaders.map((name, n) =>
+          <View style={[s.tr, s.th]}>{layout.headers.map((name, n) =>
             <Text key={name} style={[s.thText, s.mono, { width: layout.widths[n], paddingHorizontal: layout.padding },
               name === "Country" && { textAlign: "center" }]}>{name}</Text>)}</View>
           <FlatList ref={rows} data={tableRows} renderItem={renderRow} keyExtractor={item => String(item.entry.id)}
@@ -1458,6 +1458,8 @@ export default function App() {
               onChange={value => changeReception("autoReloadCountdown", value)} />
             <Check label="Orbito countdown" value={reception.orbitoCountdown} disabled={!preferencesReady}
               onChange={value => changeReception("orbitoCountdown", value)} />
+            <Check label="Invalid frames countdown" value={reception.invalidFramesCountdown} disabled={!preferencesReady}
+              onChange={value => changeReception("invalidFramesCountdown", value)} />
           </View>
           </View>
         </View>

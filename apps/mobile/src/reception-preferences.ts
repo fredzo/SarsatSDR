@@ -19,7 +19,7 @@
  */
 
 import { z } from "zod";
-import { fgbFrequencyBandSchema, type Frame } from "@sarsat/shared/protocol";
+import { fgbFrequencyBandSchema, isUnknownCountry, type Frame } from "@sarsat/shared/protocol";
 
 const frequencyFilterSchema = fgbFrequencyBandSchema.extend({
   enabled: z.boolean(),
@@ -49,19 +49,20 @@ export const receptionPreferencesSchema = z.object({
   countdownBeep: z.boolean().default(true),
   autoReloadCountdown: z.boolean().default(false),
   orbitoCountdown: z.boolean().default(false),
+  invalidFramesCountdown: z.boolean().default(false),
 });
 export type ReceptionPreferences = z.infer<typeof receptionPreferencesSchema>;
 export type NotificationSound = "ok" | "ko" | "filtered" | "countl" | "counth";
 
-function hasBchFailure(frame: Frame) {
+function isFrameInvalid(frame: Frame) {
   return frame.bch.some((bch, n) => {
     const limit = n === 0 ? frame.correctionLimit : frame.bch2Limit;
     return !bch.valid || (frame.generation === 1 && limit !== undefined && (bch.correctedErrors ?? 0) > limit);
-  });
+  }) || frame.fields?.some(field => field.name === "Country" && isUnknownCountry(field.value)) === true;
 }
 
 export function isFrameFiltered(frame: Frame, preferences: ReceptionPreferences) {
-  return (preferences.filterInvalid && hasBchFailure(frame)) ||
+  return (preferences.filterInvalid && isFrameInvalid(frame)) ||
     (preferences.filterOrbitographic && (frame.generation === 1 ? frame.beaconType === "ORB" : frame.beaconType === "SYSTM")) ||
     (frame.generation === 1 && preferences.fgbFrequencyFilters.some(filter =>
       filter.enabled && Math.abs(frame.frequencyOffsetHz - filter.offsetHz) <= filter.deviationHz));
@@ -69,11 +70,12 @@ export function isFrameFiltered(frame: Frame, preferences: ReceptionPreferences)
 
 export function startsFgbCountdown(frame: Frame, preferences: ReceptionPreferences) {
   return preferences.countdown && frame.generation === 1 && !isFrameFiltered(frame, preferences) &&
+    (preferences.invalidFramesCountdown || !isFrameInvalid(frame)) &&
     (frame.beaconType !== "ORB" || preferences.orbitoCountdown);
 }
 
 export function frameNotification(frame: Frame, preferences: ReceptionPreferences): NotificationSound | null {
   if (isFrameFiltered(frame, preferences)) return preferences.filteredNotifications ? "filtered" : null;
-  if (hasBchFailure(frame)) return preferences.invalidNotifications ? "ko" : null;
+  if (isFrameInvalid(frame)) return preferences.invalidNotifications ? "ko" : null;
   return preferences.notifications ? "ok" : null;
 }

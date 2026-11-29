@@ -175,3 +175,18 @@ test("Reception timestamps use local European dates and three millisecond digits
   assert.equal(receivedTime(secondsOnly.toISOString().replace(".000Z", "Z")), "31/12/2026 23:59:59.000");
   assert.throws(() => receivedTime("invalid"), /Invalid reception timestamp/);
 });
+
+test("Frames omits Locator and reallocates its width without losing Country or BCH", () => {
+  const rows = [{ values: ["00:00:00.000", "FGB", "EPIRB", "H3", "406.051", "FRA(228)", "JN03rn74"],
+    bch: ["BCH1 corr. 3", "BCH2 corr. 2"] }];
+  const detection = frameTableLayout(rows, 7.2, 400);
+  const frames = frameTableLayout(rows, 7.2, 400, false);
+  assert.ok(detection.headers.includes("Locator"));
+  assert.equal(frames.headers.includes("Locator"), false);
+  assert.equal(frames.widths.length, 7);
+  assert.equal(frames.headers[5], "Country");
+  assert.equal(frames.headers[6], "BCH");
+  assert.ok(frames.widths[6] >= 12 * 7.2 * 10 / 11 + 12 + 2 * frames.padding);
+  assert.ok(frames.widths.reduce((sum, width) => sum + width, 0) <= 400, "The narrower Frames pane no longer needs scrolling");
+  assert.ok(detection.widths.reduce((sum, width) => sum + width, 0) > 400, "Detection retains the locator width");
+});

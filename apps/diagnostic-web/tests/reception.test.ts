@@ -81,6 +81,27 @@ test("Notification categories can be muted independently without falling back to
   assert.equal(restored.filteredNotifications, true);
 });
 
+test("Unknown countries are invalid for filtering and notifications in both generations", () => {
+  const preferences = receptionPreferencesSchema.parse({ filterInvalid: false, filterOrbitographic: false });
+  for (const generation of [1, 2] as const) {
+    for (const country of ["UNK", "UNK(0) - Unknown country", "UNK(1023) - Unknown country"]) {
+      const received = { ...frame(generation, "EPIRB"),
+        fields: [{ section: "Identification", name: "Country", value: country }] };
+      const original = JSON.stringify(received);
+      assert.equal(isFrameFiltered(received, preferences), false);
+      assert.equal(frameNotification(received, preferences), "ko");
+      assert.equal(frameNotification(received, { ...preferences, invalidNotifications: false }), null);
+      assert.equal(isFrameFiltered(received, { ...preferences, filterInvalid: true }), true);
+      assert.equal(frameNotification(received, { ...preferences, filterInvalid: true }), "filtered");
+      assert.equal(JSON.stringify(received), original, "Filtering must preserve stored data");
+    }
+    const known = { ...frame(generation, "EPIRB"),
+      fields: [{ section: "Identification", name: "Country", value: "FRA(228) - France" }] };
+    assert.equal(isFrameFiltered(known, { ...preferences, filterInvalid: true }), false);
+    assert.equal(frameNotification(known, preferences), "ok");
+  }
+});
+
 test("Six FGB frequency filters use inclusive center-relative bands, never SGB, and remain reversible", () => {
   const preferences = receptionPreferencesSchema.parse({ filterInvalid: false, filterOrbitographic: false });
   const received = { ...frame(1, "EPIRB"), frequencyOffsetHz: -28000 };
@@ -112,6 +133,29 @@ test("Countdown excludes filtered frames and orbitography unless explicitly enab
   assert.equal(startsFgbCountdown(frame(1, "EPIRB", false), { ...preferences, filterInvalid: true }), false);
   assert.equal(startsFgbCountdown({ ...frame(1, "ORB"), frequencyOffsetHz: 11000 },
     { ...preferences, orbitoCountdown: true }), false);
+});
+
+test("Invalid countdown defaults off and cannot override active filters or orbitography settings", () => {
+  const preferences = receptionPreferencesSchema.parse({ filterInvalid: false, filterOrbitographic: false });
+  assert.equal(preferences.invalidFramesCountdown, false, "Existing preferences also acquire the safe default");
+  const enabled = { ...preferences, invalidFramesCountdown: true };
+  assert.equal(receptionPreferencesSchema.parse(JSON.parse(JSON.stringify(enabled))).invalidFramesCountdown, true);
+  const unknown = { ...frame(1, "EPIRB"),
+    fields: [{ section: "Identification", name: "Country", value: "UNK(1023) - Unknown country" }] };
+  const overLimit = { ...frame(1, "EPIRB"), correctionLimit: 2, bch: [{ valid: true, correctedErrors: 3 }] };
+  for (const received of [frame(1, "EPIRB", false), unknown, overLimit]) {
+    assert.equal(startsFgbCountdown(received, preferences), false);
+    assert.equal(startsFgbCountdown(received, enabled), true);
+    assert.equal(startsFgbCountdown(received, { ...enabled, filterInvalid: true }), false);
+    assert.equal(startsFgbCountdown(received, { ...enabled, countdown: false }), false);
+  }
+  assert.equal(startsFgbCountdown({ ...unknown, generation: 2 }, enabled), false);
+  const orbitographic = { ...unknown, beaconType: "ORB" };
+  assert.equal(startsFgbCountdown(orbitographic, enabled), false);
+  assert.equal(startsFgbCountdown(orbitographic, { ...preferences, orbitoCountdown: true }), false);
+  assert.equal(startsFgbCountdown(orbitographic, { ...enabled, orbitoCountdown: true }), true);
+  assert.equal(startsFgbCountdown(orbitographic, { ...enabled, orbitoCountdown: true, filterOrbitographic: true }), false);
+  assert.equal(startsFgbCountdown({ ...unknown, frequencyOffsetHz: 11000 }, enabled), false);
 });
 
 test("Display filters are reversible, combine with OR and keep source frames unchanged", () => {

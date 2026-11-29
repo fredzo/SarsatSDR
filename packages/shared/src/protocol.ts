@@ -79,6 +79,11 @@ export const frameSchema = z.object({
   traces: z.object({ phase: trace, i: trace, q: trace }).optional(),
 });
 export type Frame = z.infer<typeof frameSchema>;
+
+export function isUnknownCountry(value: string | undefined) {
+  return value === "UNK" || /^UNK\(\d+\)/.test(value ?? "");
+}
+
 export const diagnosticsSchema = z.object({
   fgbMaxPeakDb: finite, fgbCandidates: finite, fgbMaxSyncVotes: finite,
   sgbMaxDetectionLevel: finite, sgbCandidates: finite, sgbQualityRejections: finite, sgbBchRejections: finite,

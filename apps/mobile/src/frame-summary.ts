@@ -19,14 +19,16 @@
  */
 
 import { beaconLocator, beaconPosition } from "@sarsat/shared/beacon-position";
-import type { Frame } from "@sarsat/shared/protocol";
+import { isUnknownCountry, type Frame } from "@sarsat/shared/protocol";
 
 export const frameTableHeaders = ["Received", "Gen.", "Type", "Mode", "MHz", "Country", "Locator", "BCH"] as const;
 export const frameTableFontSize = 11;
 export const frameBadgeFontSize = 10;
 
-export function frameTableLayout(rows: { values: string[]; bch: string[]; countryUnknown?: boolean }[], glyphWidth: number, availableWidth: number) {
-  const contentWidths = frameTableHeaders.map((header, n) => {
+export function frameTableLayout(rows: { values: string[]; bch: string[]; countryUnknown?: boolean }[], glyphWidth: number, availableWidth: number, showLocator = true) {
+  const headers = frameTableHeaders.filter(header => showLocator || header !== "Locator");
+  const contentWidths = headers.map(header => {
+    const n = frameTableHeaders.indexOf(header);
     const values = n === 7 ? rows.flatMap(row => row.bch) : rows.map(row => row.values[n]);
     const length = Math.max(0, ...values.map(value => value.length));
     const badge = n === 3 || n === 7;
@@ -37,12 +39,12 @@ export function frameTableLayout(rows: { values: string[]; bch: string[]; countr
   });
   const contentWidth = contentWidths.reduce((sum, width) => sum + width, 0);
   const padding = Math.max(1, Math.min(9, Math.floor((availableWidth - contentWidth) / (2 * contentWidths.length))));
-  return { widths: contentWidths.map(width => width + 2 * padding), padding };
+  return { headers, widths: contentWidths.map(width => width + 2 * padding), padding };
 }
 
 export function countryStatus(value: string | undefined) {
   const match = value?.match(/^([A-Z]{3})\(\d+\)/);
-  return { short: match?.[0] ?? value ?? "—", unknown: match?.[1] === "UNK" || value === "UNK" };
+  return { short: match?.[0] ?? value ?? "—", unknown: isUnknownCountry(value) };
 }
 
 export function receivedTime(received: string) {

@@ -60,15 +60,18 @@ from the command line without a graphical interface.
   enabled by default. On Android,
   each sound is preloaded and played once at an inaudible volume on startup;
   the shared volume
-  is adjustable. BCH KO and `Filter system frames` (FGB ORB / SGB SYSTM) display filters
+  is adjustable. `Filter invalid frames` (BCH KO, applicable correction-limit failures,
+  or UNK country) and `Filter system frames` (FGB ORB / SGB SYSTM) display filters
   are reversible without losing stored frames or excluding them from exports.
   Six center-relative FGB frequency filters support application-side filtering or
   pre-decoder candidate exclusion; see the [application guide](docs/README.md#settings)
   for frequencies and defaults. FGB max candidates defaults to 10; its ten-LED meter
   scales proportionally to the configured limit.
 - Acquisition spinner and a default 50 s FGB countdown, restarted by each
-  unfiltered non-orbitographic FGB frame. Optional `Orbito countdown` (off by default)
-  includes unfiltered orbitographic frames; filtered frames never trigger it.
+  valid unfiltered non-orbitographic FGB frame. Optional `Orbito countdown`
+  includes unfiltered orbitographic frames; `Invalid frames countdown` includes
+  unfiltered invalid FGB frames. Both default off; invalid ORB frames require both.
+  Filtered frames never trigger it.
   Low beeps at 5/4/3/2 s, then a high beep at 1 s, with optional auto-reload;
   a modulo-1000 count-up timer runs at startup and after expiry without auto-reload.
   Long press: reset to count-up mode until the next qualifying FGB frame,
@@ -464,7 +467,8 @@ DSP defaults:
 
 The SGB rejection limit is separate from the mathematical capacity of six corrections.
 The interface receives synchronized FGB frames even when BCH fails or the correction
-limit is exceeded. `Filter invalid frames` hides them without deleting them.
+limit is exceeded. `Filter invalid frames` hides them and frames with an UNK country
+without deleting them. Missing country fields are not treated as UNK.
 For SGB, `Show invalid / over-limit SGB BCH` allows these failures to be received.
 The CLI keeps its default behavior; `--show-fgb-bch-failures` includes
 FGB failures only.

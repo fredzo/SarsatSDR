@@ -143,10 +143,14 @@ receiver's analog-to-digital converter.
 
 ![Close-up of the live acquisition indicator and FGB timer changing during reception](images/countdown.gif)
 
-- With countdown enabled, each **unfiltered, non-orbitographic FGB frame** restarts the timer.
+- With countdown enabled, each **valid, unfiltered, non-orbitographic FGB frame** restarts the timer.
   The default duration is **50 seconds**; SGB frames do not restart it.
 - **Orbito countdown**, off by default, also allows unfiltered FGB ORB frames
-  to restart it. Filtered frames never trigger a countdown, regardless of this option.
+  to restart it.
+- **Invalid frames countdown**, off by default, also allows unfiltered FGB frames
+  with failed BCH checks, applicable correction-limit failures, or an **UNK** country
+  to restart it. Invalid ORB frames require both options.
+  Filtered frames never trigger a countdown, regardless of either option.
 - Before the first qualifying frame, the timer counts up. After the countdown
   expires, it counts up again unless **Auto reload countdown** is enabled.
   The elapsed counter wraps after 999.
@@ -197,7 +201,9 @@ automatically, and selecting a row updates Map, Detail, and Signal.
 
 The Mode column uses a compact **Hn** badge when an FGB header has mismatched
 bits, where **n** is their count. Column spacing adapts to the pane width without
-shrinking the text. The full header-error description remains available in the frame details.
+shrinking the text. The Frames table omits Locator to leave more room; Detection
+retains it. The Country column keeps its blue coordinate pin in both tables.
+The full header-error description remains available in the frame details.
 
 An FGB short or orbitography frame may legitimately have no BCH-2 badge.
 A corrected frame is not automatically invalid. Conversely, a BCH failure
@@ -498,11 +504,11 @@ browser; supporting the project is optional and the application is free to use.
 <td width="60%" valign="top"><a href="images/settings-audio-guide.png"><img src="images/settings-audio-guide.png" alt="Filtering and Audio settings with eight numbered groups, six frequency filters, an amber PRE badge, and three notification checkboxes" width="100%"></a></td>
 <td valign="top">
 <ol>
-<li><strong>Filter invalid frames.</strong> Hides frames with failed BCH checks or applicable correction-limit failures. The stored messages remain available when the filter is disabled and are still exported.</li>
+<li><strong>Filter invalid frames.</strong> Hides frames with failed BCH checks, applicable correction-limit failures, or an unknown country (UNK). The stored messages remain available when the filter is disabled and are still exported.</li>
 <li><strong>Filter system frames.</strong> Hides FGB ORB and SGB SYSTM messages. Turn it off when exploring bundled system-beacon examples.</li>
 <li><strong>Filtering defaults.</strong> Restores both display filters and all six FGB frequency filters after confirmation. Stop acquisition first.</li>
 <li><strong>FGB FM demodulation.</strong> Enables audio for the next acquisition/playback start. The independent FM volume defaults to 50%. Hearing FM does not imply successful synchronization or BCH decoding.</li>
-<li><strong>Notifications.</strong> Independent <strong>Valid frames</strong>, <strong>Invalid frames</strong>, and <strong>Filtered frames</strong> checkboxes, all enabled by default, select distinct sounds. Filtered takes precedence over valid/invalid; disabling its sound does not play another category instead. Notification volume follows the three checkboxes and also controls countdown beeps.</li>
+<li><strong>Notifications.</strong> Independent <strong>Valid frames</strong>, <strong>Invalid frames</strong>, and <strong>Filtered frames</strong> checkboxes, all enabled by default, select distinct sounds. Unknown countries (UNK) count as invalid. Filtered takes precedence over valid/invalid; disabling its sound does not play another category instead. Notification volume follows the three checkboxes and also controls countdown beeps.</li>
 <li><strong>Audio defaults.</strong> Resets FM audio, notifications, and countdown preferences together after confirmation, without resetting filters or RF settings.</li>
 <li><strong>FGB frequency filters.</strong> Enable or disable individual frequency bands. The amber <strong>PRE</strong> badge, styled like corrected BCH badges, identifies pre-decoder mode even when that band is unchecked.</li>
 <li><strong>Edit frequency filters.</strong> The right-aligned pencil opens the six-band editor below. Stop acquisition before editing band parameters.</li>
@@ -572,7 +578,7 @@ bursts from saturating the candidate detectors rather than merely hiding their f
 <td width="60%" valign="top"><a href="images/settings-countdown-guide.png"><img src="images/settings-countdown-guide.png" alt="Countdown settings and the start of RTL-SDR settings with three numbered groups" width="100%"></a></td>
 <td valign="top">
 <ol>
-<li><strong>Countdown controls.</strong> Enable FGB countdown, set its duration in seconds, toggle the final beeps, and choose whether it automatically reloads after expiry. <strong>Orbito countdown</strong>, to the right of auto-reload, allows unfiltered orbitographic FGB frames to restart it; it is off by default. Filtered frames never trigger it.</li>
+<li><strong>Countdown controls.</strong> Enable FGB countdown, set its duration in seconds, toggle the final beeps, and choose whether it automatically reloads after expiry. <strong>Orbito countdown</strong>, to the right of auto-reload, allows unfiltered orbitographic FGB frames to restart it. <strong>Invalid frames countdown</strong> allows unfiltered invalid FGB frames (BCH failures, applicable correction-limit failures, or UNK countries). Both options are off by default. Filtered frames never trigger it.</li>
 <li><strong>RTL-SDR defaults.</strong> This separate reset restores USB gain/AGC/calibration and advanced FGB/SGB parameters, after confirmation. It is not the Audio reset.</li>
 <li><strong>Fixed acquisition configuration.</strong> RTL-SDR reception uses 921600 complex samples/s with Bias-T off. Scroll down for USB and decoder parameters.</li>
 </ol>
@@ -581,9 +587,10 @@ bursts from saturating the candidate detectors rather than merely hiding their f
 </table>
 
 Countdown duration accepts **1 to 3600 seconds**, default **50**.
-Countdown and its beeps are enabled by default; auto-reload and **Orbito countdown**
-(to its right) are off. Orbitographic frames only trigger countdown when explicitly
-enabled and unfiltered; no filtered frame ever starts it.
+Countdown and its beeps are enabled by default; auto-reload, **Orbito countdown**,
+and **Invalid frames countdown** are off. Orbitographic and invalid frames only
+trigger countdown when their respective options are enabled and the frame is
+unfiltered; no filtered frame ever starts it.
 See the [timer behavior](#understand-the-fgb-timer) above for count-up mode and
 long-press reset.
 
