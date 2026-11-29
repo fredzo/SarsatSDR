@@ -391,6 +391,7 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
     std::uint64_t submitted_samples = 0;
     std::uint64_t frame_count = 0;
     if (decoding) {
+        settings.center_frequency_hz = frequency;
         cs_worker* created = nullptr;
         check(cs_worker_create_with_mixer(&settings, cospas::rtl_sample_rate_hz, cospas::rtl_block_samples,
                                            16, 16, mixer_hz, &created, &error), error);
@@ -698,6 +699,7 @@ int cospas_cli_run(int argc, char** argv) {
         cospas::cli::FgbFm fm(signal.sample_rate_hz);
         const auto original_samples = signal.samples.size();
         const auto wav_center_hz = signal.center_hz.value_or(406050000);
+        settings.center_frequency_hz = signal.center_hz.value_or(0);
         std::complex<double> dc_offset{};
         if (remove_dc) {
             if (signal.samples.empty()) throw std::invalid_argument("DC removal requires non-empty WAV input");

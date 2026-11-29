@@ -21,6 +21,7 @@
 #include <cospas/decoder.hpp>
 #include "frontend_mixer.hpp"
 #include "candidate_activity.hpp"
+#include "fgb_candidates.hpp"
 #include "dsp_tables.hpp"
 
 #include <fftw3.h>
@@ -193,13 +194,15 @@ public:
     double frequency() const { return frequency_; }
     float level_dbfs() const { return level_dbfs_; }
     float above_noise_db() const { return above_noise_db_; }
+    bool broadband() const { return broadband_; }
     void reset() {
         runtime_ms_ = -201;
         first_.reset();
         second_.reset();
         third_.reset();
     }
-    void start(double frequency, std::uint64_t sample, float level_dbfs, float above_noise_db) {
+    void start(double frequency, std::uint64_t sample, float level_dbfs, float above_noise_db, bool broadband) {
+        broadband_ = broadband;
         frequency_ = frequency;
         level_dbfs_ = level_dbfs;
         above_noise_db_ = above_noise_db;
@@ -333,6 +336,7 @@ private:
     FirDecimator first_, second_, third_;
     float runtime_ms_{-201};
     float level_dbfs_{}, above_noise_db_{};
+    bool broadband_{};
     double frequency_{}, nco_phase_{};
     float phase_{}, frequency_error_{}, frequency_average_{};
     std::uint64_t start_{};
@@ -387,39 +391,37 @@ public:
                     (1 - settings.fgb_average) * average[std::size_t(n)];
                 difference[std::size_t(n)] = power[std::size_t(n)] - average[std::size_t(n)];
             }
-            const auto candidate = [&] {
-                int best = 406;
-                float peak = -100;
-                for (int n = 406; n <= 1650; ++n) {
-                    const double frequency = (n - 1023) * 56.25;
-                    if (std::any_of(settings.fgb_excluded_bands.begin(), settings.fgb_excluded_bands.end(),
-                        [&](const auto& band) { return std::abs(frequency - band.offset_hz) <= band.deviation_hz; }))
-                        continue;
-                    const bool occupied = std::any_of(active_channels.begin(), active_channels.end(), [&](const auto& other) {
-                        return other.busy() && std::abs(other.frequency() - frequency) < 50 * 56.25;
-                    });
-                    if (!occupied && difference[std::size_t(n)] >= peak &&
-                        difference[std::size_t(n - 40)] < difference[std::size_t(n)] &&
-                        difference[std::size_t(n + 40)] < difference[std::size_t(n)]) {
-                        peak = difference[std::size_t(n)];
-                        best = n;
-                    }
-                }
-                return std::pair{best, peak};
-            };
+            const FgbCandidates candidates(power, difference, settings);
+            std::array<FgbCandidates::Occupied, fgb_channel_count> occupied{};
+            std::size_t count = 0;
+            for (const auto& channel : active_channels)
+                if (channel.busy()) occupied[count++] = {channel.frequency(), channel.broadband()};
+            const auto initial_count = count;
+            const auto pressure_limit = std::size_t(settings.fgb_max_candidates);
+            while (count < pressure_limit) {
+                const auto peak = candidates.select(std::span(occupied).first(count), false);
+                if (peak.rise < settings.fgb_over_peak_db) break;
+                occupied[count++] = {peak.frequency(), peak.broadband};
+            }
+            const bool congested = count >= pressure_limit;
+            count = initial_count;
+            const auto candidate = [&] { return candidates.select(std::span(occupied).first(count), congested); };
             for (auto& channel : active_channels) {
                 if (channel.busy()) continue;
-                const auto [best, peak] = candidate();
+                const auto selected = candidate();
+                const auto best = selected.bin;
+                const auto peak = selected.rise;
                 diagnostics.fgb_max_peak_db = std::max(diagnostics.fgb_max_peak_db, peak);
                 if (peak >= settings.fgb_over_peak_db) {
                     ++diagnostics.fgb_candidates;
-                    channel.start((best - 1023) * 56.25, base,
-                                  power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)), peak);
+                    channel.start(selected.frequency(), base,
+                                  power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)), peak, selected.broadband);
+                    occupied[count++] = {selected.frequency(), selected.broadband};
                 }
             }
             if (base + block.size() >= 3 * 230400 &&
                 std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
-                candidate().second >= settings.fgb_over_peak_db)
+                candidate().rise >= settings.fgb_over_peak_db)
                 ++diagnostics.fgb_capacity_rejections;
             std::move(spectrum_buffer.begin() + 2048, spectrum_buffer.begin() + static_cast<std::ptrdiff_t>(available),
                       spectrum_buffer.begin());
@@ -627,6 +629,9 @@ std::vector<Frame> decode_sgb(std::span<const Sample> input, const DecoderSettin
 
 void validate_settings(std::uint32_t rate, const DecoderSettings& settings) {
     if (rate < 76800 || rate > 10000000) throw std::invalid_argument("Unsupported I/Q sample rate");
+    if (!std::isfinite(settings.center_frequency_hz) || settings.center_frequency_hz < 0 ||
+        settings.center_frequency_hz > 1e9)
+        throw std::invalid_argument("Invalid RF center frequency");
     if (settings.fgb_excluded_bands.size() > 6 ||
         std::any_of(settings.fgb_excluded_bands.begin(), settings.fgb_excluded_bands.end(), [](const auto& band) {
             return !std::isfinite(band.offset_hz) || std::abs(band.offset_hz) > 1e9 ||

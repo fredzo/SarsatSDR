@@ -21,6 +21,7 @@
 #include <cospas/decoder.hpp>
 #include "frontend_mixer.hpp"
 #include "candidate_activity.hpp"
+#include "fgb_candidates.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -44,10 +45,74 @@ void require_invalid(Action action) {
     catch (const std::invalid_argument&) { return; }
     throw std::runtime_error("Invalid decoder configuration was accepted");
 }
+
+void fgb_candidate_admission() {
+    cospas::DecoderSettings settings;
+    std::array<float, 2048> power, rise;
+    power.fill(-70);
+    rise.fill(0);
+    for (int n = 440; n < 1600; n += 54) {
+        power[n] = -20;
+        rise[n] = 30;
+    }
+    for (const int limit : {1, 4, 10, 20}) {
+        settings.fgb_max_candidates = limit;
+        cospas::FgbCandidates candidates(power, rise, settings);
+        std::vector<cospas::FgbCandidates::Occupied> occupied;
+        for (int n = 0; n < limit; ++n) {
+            const auto peak = candidates.select(occupied, true);
+            require(peak.rise == 30 && !peak.broadband, "Adjacent narrow carriers were classified as broadband");
+            occupied.push_back({peak.frequency(), peak.broadband});
+        }
+    }
+    for (std::size_t n = 0; n < power.size(); ++n) {
+        power[n] = -50 + float(n % 17) / 4;
+        rise[n] = 25 + float(n % 17) / 4;
+    }
+    for (const int limit : {1, 4, 10, 20}) {
+        settings.fgb_max_candidates = limit;
+        cospas::FgbCandidates candidates(power, rise, settings);
+        std::vector<cospas::FgbCandidates::Occupied> occupied;
+        for (int n = 0; n < std::max(1, limit / 5); ++n) {
+            const auto peak = candidates.select(occupied, true);
+            require(peak.rise >= 15 && peak.broadband, "Broadband exploration was disabled");
+            occupied.push_back({peak.frequency(), peak.broadband});
+        }
+        require(candidates.select(occupied, true).rise < 15, "A broadband lobe consumed reserved decoder slots");
+        require(candidates.select(occupied, false).rise >= 15, "Uncongested acquisition was restricted");
+        cospas::FgbCandidates next_fft(power, rise, settings);
+        require(next_fft.select(occupied, true).rise < 15, "Broadband quota did not survive between FFTs");
+    }
+    power[1000] = -20;
+    rise[1000] = 30;
+    rise[1500] = 40;
+    settings.fgb_max_candidates = 10;
+    const cospas::FgbCandidates mixed(power, rise, settings);
+    require(mixed.select({}, false).bin != 1000, "Fixture must attract the original energy selector elsewhere");
+    require(mixed.select({}, true).bin == 1000 && !mixed.select({}, true).broadband,
+            "A weak narrow candidate was starved by stronger broadband rises");
+    settings.fgb_excluded_bands.push_back({(1000 - 1023) * 56.25, 1000});
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin != 1000,
+            "Congestion bypassed a pre-decoder exclusion");
+    settings.fgb_excluded_bands.clear();
+    power.fill(-50);
+    rise.fill(25);
+    rise[1023] = rise[1100] = 26;
+    settings.center_frequency_hz = 406022000;
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin == 1023,
+            "Known absolute RF reference did not prioritize the nominal channel");
+    settings.center_frequency_hz = 406200000;
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin == 1100,
+            "Nominal RF channels incorrectly followed acquisition-center displacement");
+    settings.center_frequency_hz = 0;
+    require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin == 1100,
+            "An unknown RF reference was treated as a nominal acquisition center");
+}
 }
 
 int main() {
     try {
+        fgb_candidate_admission();
         cospas::SgbCandidateActivity activity;
         constexpr std::uint64_t warmup = 3 * 76800;
         for (std::uint64_t sample = 0; sample < warmup; sample += 100)

@@ -597,6 +597,23 @@ On the command line: `--fgb-max-candidates N`.
 inclusive center-relative band; repeat up to six times. The C API exposes these
 as the optional `cs_config` tail fields `fgb_excluded_band_count` and
 `fgb_excluded_bands`; older configuration sizes retain no frequency exclusions.
+The optional ABI v2 tail field `center_frequency_hz` identifies the RF frequency
+at baseband zero after mixing. Zero means unknown. Live reception supplies its
+requested RF center; WAV decoding uses recorded center metadata only, not the
+display's fallback center. Older configuration sizes retain an unknown reference.
+FGB admission previews the eligible peaks before assigning slots. If they would
+fill the configured budget, resolved narrow peaks take precedence over ambiguous
+peaks on a broad spectral rise. Further ambiguous trials on a lobe are admitted only
+while its count is below `max(1, max_candidates / 5)`, including existing trials
+and their normal frequency reservations. Previously admitted trials are never
+revoked; resolved carriers are not subject to that quota.
+Ambiguous trials get a soft 0..3 dB ranking bonus near the absolute
+406.022..406.076 MHz nominal channels, spaced by 3 kHz, when the RF reference is
+known. This never snaps the measured frequency or overrides PRE exclusions.
+Outside predicted saturation, the original peak ranking and 2.8125 kHz exclusion
+remain unchanged. Existing decodes, thresholds, PLL/BCH and SGB processing are not
+interrupted or modified. Under congestion this is an admission trade-off, not a
+guarantee of recovering every weak signal under an interferer or RF clipping.
 FFTW plans require plan creation and batch calls to be serialized.
 
 ## ✅ Validation

@@ -102,6 +102,7 @@ typedef struct cs_config {
     int32_t fgb_max_candidates; /* ABI v2 tail extension, 1..20; older configurations use 10. */
     uint32_t fgb_excluded_band_count; /* ABI v2 tail extension, 0..6; older configurations exclude no bands. */
     cs_fgb_frequency_band fgb_excluded_bands[6];
+    double center_frequency_hz; /* ABI v2 tail extension; zero means unknown RF reference. */
 } cs_config;
 
 typedef struct cs_bch_status {

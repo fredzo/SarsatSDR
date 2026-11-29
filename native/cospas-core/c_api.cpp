@@ -117,7 +117,8 @@ bool flag(uint32_t value) {
 }
 
 cospas::DecoderSettings settings(const cs_config& config) {
-    if ((config.struct_size != sizeof(cs_config) && config.struct_size != offsetof(cs_config, fgb_excluded_band_count) &&
+    if ((config.struct_size != sizeof(cs_config) && config.struct_size != offsetof(cs_config, center_frequency_hz) &&
+         config.struct_size != offsetof(cs_config, fgb_excluded_band_count) &&
          config.struct_size != offsetof(cs_config, fgb_max_candidates) &&
          config.struct_size != offsetof(cs_config, fgb_normal) &&
          config.struct_size != offsetof(cs_config, show_fgb_bch_failures) &&
@@ -165,6 +166,8 @@ cospas::DecoderSettings settings(const cs_config& config) {
             result.fgb_excluded_bands.push_back({band.offset_hz, band.deviation_hz});
         }
     }
+    if (config.struct_size > offsetof(cs_config, center_frequency_hz))
+        result.center_frequency_hz = config.center_frequency_hz;
     return result;
 }
 
@@ -437,7 +440,8 @@ extern "C" {
 uint32_t CS_CALL cs_abi_version(void) { return CS_ABI_VERSION; }
 
 cs_status CS_CALL cs_config_init(cs_config* config, size_t config_size, cs_error* error) {
-    if (!config || (config_size < sizeof(cs_config) && config_size != offsetof(cs_config, fgb_excluded_band_count) &&
+    if (!config || (config_size < sizeof(cs_config) && config_size != offsetof(cs_config, center_frequency_hz) &&
+                    config_size != offsetof(cs_config, fgb_excluded_band_count) &&
                     config_size != offsetof(cs_config, fgb_max_candidates) &&
                     config_size != offsetof(cs_config, fgb_normal) &&
                     config_size != offsetof(cs_config, show_fgb_bch_failures) &&
@@ -455,7 +459,7 @@ cs_status CS_CALL cs_config_init(cs_config* config, size_t config_size, cs_error
         defaults.prn_alignment, defaults.sgb_filter, defaults.sgb_phase_gain,
         defaults.sgb_frequency_gain, defaults.sgb_max_errors,         defaults.sgb_feedback, defaults.fgb_header_errors,
                 defaults.fgb_bch2_max_errors, defaults.show_fgb_bch_failures,
-                defaults.fgb_normal, defaults.fgb_self_test, defaults.fgb_max_candidates, 0, {}
+                defaults.fgb_normal, defaults.fgb_self_test, defaults.fgb_max_candidates, 0, {}, defaults.center_frequency_hz
     };
     std::memcpy(config, &initialized, initialized.struct_size);
     return status(error, CS_OK, "");
