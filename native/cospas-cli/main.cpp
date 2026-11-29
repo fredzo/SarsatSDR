@@ -281,7 +281,7 @@ constexpr std::string_view usage =
     "  --fgb-zeta N            PLL Zeta (default 0.01)\n"
     "  --fgb-average N         detection average, 0..1 (default 0.045)\n"
     "  --fgb-runtime-ms N      channel RunTime, positive ms (default 550)\n"
-    "  --fgb-max-candidates N  simultaneous FGB candidates, 1..10 (default 5)\n"
+    "  --fgb-max-candidates N  simultaneous FGB candidates, 1..20 (default 10)\n"
     "  --fgb-exclude-band H D  exclude FGB candidates within offset H +/- D Hz (up to 6 bands)\n"
     "  --fgb-max-errors N      FGB BCH-1 correction limit, 0..3 (default 3)\n"
     "  --fgb-bch2-max-errors N FGB BCH-2 correction limit, 0..2 (default 2)\n"

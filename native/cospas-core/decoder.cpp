@@ -352,6 +352,11 @@ public:
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
+                   FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
+                   FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
+                   FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
+                   FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
+                   FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics)} {
         // FFT window: twice a 1024-point Blackman, then 1024 zeros.
         for (std::size_t n = 0; n < window.size() / 2; ++n)

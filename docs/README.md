@@ -72,7 +72,7 @@ messages, selected frame, and map visible together.
 <li><strong>Connection and session status.</strong> ONLINE identifies the Android connection to the native service; it is not proof that a beacon is being received. RECEIVING means a session is running. STOPPED and RETRYING indicate an idle session or a receiver restart.</li>
 <li><strong>Acquisition indicator and timer.</strong> The cyan arc rotates while processing runs. With FGB countdown enabled, the number is either the remaining countdown or the elapsed count.</li>
 <li><strong>Start/stop reception.</strong> The green triangle starts the RTL-SDR receiver; the red square stops the active session. An active recording is finalized when reception stops.</li>
-<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). New capacity events are ignored during the first three seconds of each acquisition while AGC settles, and are not replayed afterward. Reaching the FGB candidate limit alone does not light CLP. Long-press a CLP indicator to clear it with the same confirmation beep as a countdown reset, at Notification volume; a new capacity event lights it again. Indicators survive tab changes and new acquisitions until cleared, or until the app restarts.</li>
+<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. Yellow FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). New capacity events are ignored during the first three seconds of each acquisition while AGC settles, and are not replayed afterward. Reaching the FGB candidate limit alone does not light CLP. Each new capacity event restarts a three-minute hold; the indicator blinks rapidly during the final three seconds, then turns off automatically. Long-press a CLP indicator to clear it immediately with the same confirmation beep as a countdown reset, at Notification volume. Indicators survive tab changes and new acquisitions while their timers run.</li>
 <li><strong>Waterfall.</strong> The newest signal history appears at the top and moves down. Brighter colors indicate stronger levels relative to the selected display settings.</li>
 <li><strong>Received frames.</strong> Tap a row to select it. The highlight identifies the active message. The list includes generation, type, mode, frequency, locator when available, and BCH status.</li>
 <li><strong>Current frame.</strong> The compact summary includes beacon identification, mode, country, reported position, and error-correction status. When a position exists, the copy button opens the <a href="#copy-coordinates">coordinate copy/QR popup</a> with decimal, degrees/minutes/seconds, and locator formats.</li>
@@ -124,7 +124,7 @@ limit by one 10 dB step after more than three seconds with a majority of the
 available spectrum above the range's midpoint. It lowers the limit after more
 than three seconds when at least half the spectrum would remain at or below the
 next smaller range's midpoint, avoiding oscillation between adjacent steps.
-The limits remain **-110 to -60 dB**, with a fixed **-150 dB** floor.
+The limits remain **-110 to -40 dB**, with a fixed **-150 dB** floor.
 
 Disable **FFT Auto** to show the stacked **+ / -** buttons at the FFT's upper-right
 corner and adjust the scale manually. The scale is shared between Detection and
@@ -172,7 +172,7 @@ Use Frames to browse the reception history and inspect a message in more detail.
 <td width="60%" valign="top"><a href="images/frames-guide.png"><img src="images/frames-guide.png" alt="Frames screen with eight numbered controls and information groups" width="100%"></a></td>
 <td valign="top">
 <ol>
-<li><strong>Frame table.</strong> Tap a row to select a message. Scroll vertically for older messages and horizontally when columns extend beyond the pane.</li>
+<li><strong>Frame table.</strong> Tap a row to select a message. The Country column shows the short country identifier and decoded code, such as FRA(228), with a centered blue map pin below when coordinates are available. Unknown countries (UNK) have a red badge here and in frame details. Scroll vertically for older messages and horizontally when columns extend beyond the pane.</li>
 <li><strong>Clear frames.</strong> Opens a confirmation dialog. Confirming removes all frames in today's loaded session, including currently filtered messages. It is disabled for a historical session; other days remain untouched.</li>
 <li><strong>Export JSON.</strong> Exports the loaded session's messages, including hidden ones. On Android, choose a destination folder in the system file picker; the browser downloads a JSON file. Cancelling leaves the session unchanged.</li>
 <li><strong>Reception metadata.</strong> Identifies the generation, source, mode, frequency, reception timestamp, source-relative time, and frequency offset. It also shows applicable correction limits and header errors.</li>
@@ -618,8 +618,8 @@ estimates. Raising calibration does not improve the received signal.
 <ol>
 <li><strong>Detection and candidate lifetime (first row).</strong> OverPeak sets the detection peak-above-average threshold; Detection Average controls detection averaging; RunTime is the processing lifetime of a candidate in milliseconds.</li>
 <li><strong>PLL tracking (second row).</strong> Alpha and Beta control phase/frequency tracking during initial acquisition. Zeta controls subsequent phase tracking.</li>
-<li><strong>Error limits.</strong> BCH-1, BCH-2, and header limits control accepted corrections/mismatches. They do not increase the BCH code's mathematical correction capacity.</li>
-<li><strong>Max candidates.</strong> Limits simultaneous FGB candidates from 1 to 10, default 5. It applies to reception and playback, including validated profiles. The FGB meter scales its ten LEDs to this limit: with 5 candidates maximum, 1 lights 2 LEDs, 2 light 4, and 5 light all 10. Fractional LED counts round up; the SGB meter is unchanged. Reducing the limit can leave fewer slots available in a busy band.</li>
+<li><strong>Max corrections.</strong> BCH-1 and BCH-2 limits control accepted corrections; the header setting controls tolerated header mismatches. They do not increase the BCH code's mathematical correction capacity.</li>
+<li><strong>Max candidates.</strong> Limits simultaneous FGB candidates from 1 to 20, default 10. It applies to reception and playback, including validated profiles. The FGB meter scales its ten LEDs to this limit: with 20 candidates maximum, 2 light 1 LED, 4 light 2, and 20 light all 10. Fractional LED counts round up; the SGB meter is unchanged. Reducing the limit can leave fewer slots available in a busy band.</li>
 </ol>
 </td>
 </tr>
@@ -631,8 +631,8 @@ estimates. Raising calibration does not improve the received signal.
 | PLL Alpha / Beta / Zeta | 0.1 / 0.01 / 0.01 |
 | Detection Average | 0.045 |
 | RunTime | 550 ms |
-| BCH-1 / BCH-2 / header max errors | 3 / 2 / 2 |
-| Max candidates | 5 |
+| BCH-1 / BCH-2 / header max corrections | 3 / 2 / 2 |
+| Max candidates | 10 |
 
 These are advanced controls. Start with defaults and compare the same recording
 when testing a change. Raising allowed errors is not a substitute for a clean
@@ -647,7 +647,7 @@ signal.
 <ol>
 <li><strong>Detection and initial PLL controls.</strong> Detection sets the acquisition threshold. PLL Alpha and Beta control phase/frequency tracking.</li>
 <li><strong>PLL TC, PLL FB, and Search Depth.</strong> Adjust tracking filter/feedback behavior and the searched frequency-offset range. These are decoder parameters, not waterfall controls.</li>
-<li><strong>BCH max errors.</strong> Sets the permitted correction count, default 5. The SGB BCH code can correct up to six bits, but this acceptance limit may be lower.</li>
+<li><strong>SGB BCH max corrections.</strong> Sets the permitted correction count, default 6, matching the SGB BCH code's guaranteed correction capacity of six bit errors. This acceptance limit may be lowered.</li>
 <li><strong>PRN alignment.</strong> Selects Early, Norm, or Late alignment, default Late. It is separate from the Normal PRN/Self Test PRN checkboxes in Receiver.</li>
 <li><strong>SGB Quality Check.</strong> Enables the candidate quality check before accepting a decode. Enabled by default.</li>
 <li><strong>Show invalid / over-limit SGB BCH.</strong> Allows otherwise rejected BCH failures or over-limit results to reach the interface for inspection. Filter invalid frames may still hide them.</li>
@@ -663,7 +663,7 @@ signal.
 | PLL Alpha / Beta | 0.83 / 3.81 |
 | PLL TC / FB | 0.5 / 4 |
 | Search Depth | 9 |
-| BCH max errors | 5 |
+| SGB BCH max corrections | 6 |
 | PRN alignment | Late |
 | Quality Check | Enabled |
 | Show invalid / over-limit SGB BCH | Disabled |
@@ -698,7 +698,7 @@ Always check the group named in the dialog before confirming.
 | A signal is visible but no message appears | Correct center frequency; enabled FGB/SGB modes; system/invalid display filters; candidate and rejection diagnostics. A visible carrier does not guarantee decodable modulation. |
 | FGB audio is audible but BCH fails | Audio and decoding have different acceptance requirements. Inspect signal quality, gain, clipping, and BCH/header results. |
 | Many failures in a noisy location | Inspect clipped samples and active gain. Try a lower fixed gain with Front-End AGC off; compare the same captured I/Q before changing advanced decoder parameters. |
-| FFT trace is clipped at its upper edge | Enable FFT Auto in Receiver, or disable it and use the FFT's + button to raise its upper display limit, up to -60 dB. This does not fix ADC clipping or change receiver gain. |
+| FFT trace is clipped at its upper edge | Enable FFT Auto in Receiver, or disable it and use the FFT's + button to raise its upper display limit, up to -40 dB. This does not fix ADC clipping or change receiver gain. |
 | USB overflow or tuner PLL lock failures only through a hub | Compare direct connection, a short data cable, and a powered high-speed USB 2.0 hub with other peripherals disconnected. Hub power, cabling, and USB compatibility are possible causes, not a confirmed diagnosis. Lost I/Q cannot be repaired by changing the FFT scale; tuner PLL lock is also unrelated to decoder PLL Alpha/Beta settings. |
 | Bundled example produces no visible frames | Use its validated profile and check Filter system frames; several examples contain ORB or SYSTM traffic. |
 | Message has no map position | The message may not encode a usable position. Check which frame supplied the currently displayed map coordinates. |

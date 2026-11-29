@@ -50,6 +50,35 @@ struct cs_stream {
 };
 
 namespace {
+struct LegacyAcquisition {
+    cs_fgb_channel fgb_channels[10];
+    float fgb_above_noise_db[10];
+    uint64_t fgb_capacity_rejections;
+    uint64_t sgb_capacity_exceedances;
+};
+
+bool acquisition_size(size_t size) {
+    return size >= sizeof(cs_acquisition) ||
+        size == offsetof(cs_acquisition, fgb_above_noise_db) ||
+        size == offsetof(cs_acquisition, fgb_capacity_rejections) ||
+        size == sizeof(LegacyAcquisition) ||
+        size == offsetof(LegacyAcquisition, fgb_above_noise_db) ||
+        size == offsetof(LegacyAcquisition, fgb_capacity_rejections);
+}
+
+void copy_acquisition(const cs_acquisition& source, cs_acquisition* output, size_t size) {
+    if (size >= offsetof(cs_acquisition, fgb_above_noise_db)) {
+        std::memcpy(output, &source, std::min(size, sizeof(source)));
+    } else {
+        LegacyAcquisition legacy{};
+        std::copy_n(source.fgb_channels, 10, legacy.fgb_channels);
+        std::copy_n(source.fgb_above_noise_db, 10, legacy.fgb_above_noise_db);
+        legacy.fgb_capacity_rejections = source.fgb_capacity_rejections;
+        legacy.sgb_capacity_exceedances = source.sgb_capacity_exceedances;
+        std::memcpy(output, &legacy, size);
+    }
+}
+
 cs_status status(cs_error* error, cs_status code, const char* message) noexcept {
     if (error) {
         error->code = code;
@@ -463,11 +492,9 @@ cs_status CS_CALL cs_result_get_diagnostics(const cs_result* result, cs_diagnost
 
 cs_status CS_CALL cs_result_get_acquisition(const cs_result* result, cs_acquisition* output,
                                             size_t output_size, cs_error* error) {
-    if (!result || !output || (output_size < sizeof(cs_acquisition) &&
-                              output_size != offsetof(cs_acquisition, fgb_above_noise_db) &&
-                              output_size != offsetof(cs_acquisition, fgb_capacity_rejections)))
+    if (!result || !output || !acquisition_size(output_size))
         return status(error, CS_INVALID_ARGUMENT, "Invalid acquisition result or output buffer");
-    std::memcpy(output, &result->acquisition, std::min(output_size, sizeof(cs_acquisition)));
+    copy_acquisition(result->acquisition, output, output_size);
     return status(error, CS_OK, "");
 }
 
@@ -641,13 +668,11 @@ cs_status CS_CALL cs_worker_get_diagnostics(cs_worker* worker, cs_diagnostics* o
 
 cs_status CS_CALL cs_worker_get_acquisition(cs_worker* worker, cs_acquisition* output,
                                             size_t output_size, cs_error* error) {
-    if (!worker || !output || (output_size < sizeof(cs_acquisition) &&
-                              output_size != offsetof(cs_acquisition, fgb_above_noise_db) &&
-                              output_size != offsetof(cs_acquisition, fgb_capacity_rejections)))
+    if (!worker || !output || !acquisition_size(output_size))
         return status(error, CS_INVALID_ARGUMENT, "Worker acquisition buffer is too small or NULL");
     const std::unique_lock lock(worker->diagnostics_mutex, std::try_to_lock);
     if (!lock.owns_lock()) return status(error, CS_AGAIN, "DSP acquisition snapshot is being updated");
-    std::memcpy(output, &worker->latest_acquisition, std::min(output_size, sizeof(cs_acquisition)));
+    copy_acquisition(worker->latest_acquisition, output, output_size);
     return status(error, CS_OK, "");
 }
 

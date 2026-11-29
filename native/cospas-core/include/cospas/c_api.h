@@ -41,7 +41,7 @@ extern "C" {
 #endif
 
 #define CS_ABI_VERSION 2u
-#define CS_FGB_CHANNEL_COUNT 10u
+#define CS_FGB_CHANNEL_COUNT 20u
 
 typedef int32_t cs_status;
 enum {
@@ -99,7 +99,7 @@ typedef struct cs_config {
     uint32_t show_fgb_bch_failures; /* ABI v1 tail extension; older configurations use 0. */
     uint32_t fgb_normal; /* ABI v1 tail extension; older configurations enable both FGB modes. */
     uint32_t fgb_self_test;
-    int32_t fgb_max_candidates; /* ABI v2 tail extension, 1..10; older configurations use 5. */
+    int32_t fgb_max_candidates; /* ABI v2 tail extension, 1..20; older configurations use 10. */
     uint32_t fgb_excluded_band_count; /* ABI v2 tail extension, 0..6; older configurations exclude no bands. */
     cs_fgb_frequency_band fgb_excluded_bands[6];
 } cs_config;
@@ -155,6 +155,7 @@ typedef struct cs_fgb_channel {
     float level_dbfs;
 } cs_fgb_channel;
 
+/* Getters also accept legacy 10-channel layouts, selected by output_size. */
 typedef struct cs_acquisition {
     cs_fgb_channel fgb_channels[CS_FGB_CHANNEL_COUNT];
     float fgb_above_noise_db[CS_FGB_CHANNEL_COUNT];

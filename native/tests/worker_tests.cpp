@@ -164,9 +164,9 @@ void diagnostics_without_frames(const char* path) {
 
 void simultaneous_fgb_candidates() {
     constexpr std::uint32_t rate = 230400;
-    for (const auto warmup_samples : {rate * 29 / 10, rate * 3}) for (const int limit : {1, 4, 10}) for (const auto [carriers, excluded] :
+    for (const auto warmup_samples : {rate * 29 / 10, rate * 3}) for (const int limit : {1, 4, 10, 20}) for (const auto [carriers, excluded] :
         {std::pair{limit, false}, std::pair{limit + 1, false}, std::pair{limit + 1, true}}) {
-        const cs_fgb_frequency_band band{double(-30375 + 6075 * limit), 1000};
+        const cs_fgb_frequency_band band{-30375 + 3037.5 * limit, 1000};
         auto worker = create(warmup_samples, 1, 1, false, rate, limit, excluded ? &band : nullptr);
         cs_error error{};
         std::vector<cospas::Sample> input(warmup_samples);
@@ -187,7 +187,7 @@ void simultaneous_fgb_candidates() {
             input[n] = noise();
             const float amplitude = float(.025 * (1 - std::cos(std::numbers::pi * std::min(1.0, double(n) / (rate / 50)))));
             for (int carrier = 0; carrier < carriers; ++carrier) {
-                const double phase = 2 * std::numbers::pi * (-30375 + 6075 * carrier) * double(n) / rate;
+                const double phase = 2 * std::numbers::pi * (-30375 + 3037.5 * carrier) * double(n) / rate;
                 input[n] += std::polar(amplitude, float(phase));
             }
         }
@@ -210,12 +210,37 @@ void simultaneous_fgb_candidates() {
                 ", rejections=" + std::to_string(snapshot.fgb_capacity_rejections));
         for (const auto& channel : snapshot.fgb_channels) {
             if (!channel.active) continue;
-            const double carrier = std::round((channel.frequency_offset_hz + 30375) / 6075);
+            const double carrier = std::round((channel.frequency_offset_hz + 30375) / 3037.5);
             if (!(carrier >= 0 && carrier < carriers && (!excluded || carrier != limit) &&
-                  std::abs(channel.frequency_offset_hz - (-30375 + 6075 * carrier)) <= 2 * 56.25))
+                  std::abs(channel.frequency_offset_hz - (-30375 + 3037.5 * carrier)) <= 2 * 56.25))
                 throw std::runtime_error("Simultaneous FGB acquisition tracked a spur: limit=" +
                     std::to_string(limit) + ", carriers=" + std::to_string(carriers) +
                     ", offset=" + std::to_string(channel.frequency_offset_hz));
+        }
+        struct LegacyAcquisition {
+            cs_fgb_channel channels[10];
+            float above_noise[10];
+            uint64_t fgb_capacity_rejections, sgb_capacity_exceedances;
+        };
+        for (const auto size : {offsetof(LegacyAcquisition, above_noise),
+                                offsetof(LegacyAcquisition, fgb_capacity_rejections), sizeof(LegacyAcquisition)}) {
+            cs_acquisition buffer{};
+            buffer.sgb_capacity_exceedances = 12345;
+            check(cs_worker_get_acquisition(worker.get(), &buffer, size, &error), error);
+            LegacyAcquisition legacy{};
+            std::memcpy(&legacy, &buffer, size);
+            for (std::size_t n = 0; n < 10; ++n) {
+                require(legacy.channels[n].active == snapshot.fgb_channels[n].active &&
+                        legacy.channels[n].frequency_offset_hz == snapshot.fgb_channels[n].frequency_offset_hz,
+                        "Legacy acquisition channel prefix was corrupted");
+                if (size > offsetof(LegacyAcquisition, above_noise))
+                    require(legacy.above_noise[n] == snapshot.fgb_above_noise_db[n], "Legacy noise levels moved");
+            }
+            if (size == sizeof(legacy))
+                require(legacy.fgb_capacity_rejections == snapshot.fgb_capacity_rejections &&
+                        legacy.sgb_capacity_exceedances == snapshot.sgb_capacity_exceedances,
+                        "Legacy capacity counters moved");
+            require(buffer.sgb_capacity_exceedances == 12345, "Legacy acquisition getter overwrote the buffer tail");
         }
     }
 }

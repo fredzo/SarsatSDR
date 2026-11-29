@@ -20,7 +20,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
-import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
+import { candidateColor, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
   persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
@@ -229,7 +229,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
           if (held === undefined) continue;
           const level = held + calibrationDb;
           if (frequency < startHz || frequency > startHz + bandwidthHz || level < fftMinDb) continue;
-          ctx.fillStyle = candidateColors[channel.channel];
+          ctx.fillStyle = candidateColor;
           ctx.beginPath();
           ctx.arc(abscissa((frequency - startHz) / bandwidthHz), ordinate(level), 5, 0, 2 * Math.PI);
           ctx.fill();
@@ -297,7 +297,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
       <span>Active FGB trials · before BCH validation:</span>
       {channels.length ? channels.map(channel => <span key={channel.channel} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
         data-channel={channel.channel} data-frequency-hz={centerHz + channel.frequencyOffsetHz}>
-        <i style={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: candidateColors[channel.channel] }} />
+        <i style={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: candidateColor }} />
         {channel.channel + 1} · {((centerHz + channel.frequencyOffsetHz) / 1e6).toFixed(3)} MHz
       </span>) : <span>none</span>}
     </div></>}

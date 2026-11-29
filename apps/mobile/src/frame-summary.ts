@@ -21,21 +21,28 @@
 import { beaconLocator, beaconPosition } from "@sarsat/shared/beacon-position";
 import type { Frame } from "@sarsat/shared/protocol";
 
-export const frameTableHeaders = ["Received", "Gen.", "Type", "Mode", "MHz", "Locator", "BCH"] as const;
+export const frameTableHeaders = ["Received", "Gen.", "Type", "Mode", "MHz", "Country", "Locator", "BCH"] as const;
 export const frameTableFontSize = 11;
 export const frameBadgeFontSize = 10;
 
-export function frameTableLayout(rows: { values: string[]; bch: string[] }[], glyphWidth: number, availableWidth: number) {
+export function frameTableLayout(rows: { values: string[]; bch: string[]; countryUnknown?: boolean }[], glyphWidth: number, availableWidth: number) {
   const contentWidths = frameTableHeaders.map((header, n) => {
-    const values = n === 6 ? rows.flatMap(row => row.bch) : rows.map(row => row.values[n]);
+    const values = n === 7 ? rows.flatMap(row => row.bch) : rows.map(row => row.values[n]);
     const length = Math.max(0, ...values.map(value => value.length));
-    const badge = n === 3 || n === 6;
+    const badge = n === 3 || n === 7;
     const valueWidth = badge && length ? length * glyphWidth * frameBadgeFontSize / frameTableFontSize + 12 : length * glyphWidth;
-    return Math.ceil(Math.max(header.length * glyphWidth, valueWidth, n === 3 ? 16 : 0));
+    const countryBadgeWidth = n === 5 ? Math.max(0, ...rows.filter(row => row.countryUnknown)
+      .map(row => row.values[n].length * glyphWidth * frameBadgeFontSize / frameTableFontSize + 12)) : 0;
+    return Math.ceil(Math.max(header.length * glyphWidth, valueWidth, countryBadgeWidth, n === 3 ? 16 : 0));
   });
   const contentWidth = contentWidths.reduce((sum, width) => sum + width, 0);
-  const padding = Math.max(4, Math.min(9, Math.floor((availableWidth - contentWidth) / (2 * contentWidths.length))));
+  const padding = Math.max(1, Math.min(9, Math.floor((availableWidth - contentWidth) / (2 * contentWidths.length))));
   return { widths: contentWidths.map(width => width + 2 * padding), padding };
+}
+
+export function countryStatus(value: string | undefined) {
+  const match = value?.match(/^([A-Z]{3})\(\d+\)/);
+  return { short: match?.[0] ?? value ?? "—", unknown: match?.[1] === "UNK" || value === "UNK" };
 }
 
 export function receivedTime(received: string) {

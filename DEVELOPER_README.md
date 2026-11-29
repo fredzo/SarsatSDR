@@ -40,10 +40,11 @@ from the command line without a graphical interface.
   page scrolling, with zoom and pan gestures.
 - Center frequency adjustable from 100 to 999 MHz (406.050 MHz by default).
   Spectrum covering 100 kHz around the center, 1024 bins, 10 spectra/s; cyan trace,
-  red fill for strong peaks, a fixed vertical scale from -150 to -110 dB
+  red fill for strong peaks, a fixed -150 dB floor and an upper limit adjustable
+  from -110 to -40 dB in 10 dB steps (FFT Auto enabled by default),
   with clipping above it, fast attack, and peak decay to the noise floor in about three seconds. GPU
   waterfall with a black background and gradients interpolated in frequency and time;
-  FGB candidates remain marked.
+  FGB candidates remain marked in yellow.
 - Animated scrolling from 0.25x to 4x, default 1x: visible history from 28 to
   1.75 seconds, seven seconds by default. Texture and position are synchronized
   in a single Skia render on Android to prevent backward jumps.
@@ -63,7 +64,7 @@ from the command line without a graphical interface.
   are reversible without losing stored frames or excluding them from exports.
   Six center-relative FGB frequency filters support application-side filtering or
   pre-decoder candidate exclusion; see the [application guide](docs/README.md#settings)
-  for frequencies and defaults. FGB max candidates defaults to 5; its ten-LED meter
+  for frequencies and defaults. FGB max candidates defaults to 10; its ten-LED meter
   scales proportionally to the configured limit.
 - Acquisition spinner and a default 50 s FGB countdown, restarted by each
   unfiltered non-orbitographic FGB frame. Optional `Orbito countdown` (off by default)
@@ -453,9 +454,9 @@ DSP defaults:
 |---|---|
 | FGB OverPeak / average / RunTime | 15 dB / 0.045 / 550 ms |
 | FGB PLL Alpha / Beta / Zeta | 0.1 / 0.01 / 0.01 |
-| FGB BCH-1 / BCH-2 / header errors | 3 / 2 / 2 |
+| FGB BCH-1 / BCH-2 / header max corrections | 3 / 2 / 2 |
 | SGB threshold / Alpha / Beta / TC / FB | 35 / 0.83 / 3.81 / 0.5 / 4 |
-| SGB BCH limit / PRN / quality | 5 / Late / enabled |
+| SGB BCH max corrections / PRN / quality | 6 / Late / enabled |
 | Search Depth | 9, indices -9..+9 in 150 Hz steps |
 | Initial UI gain / FE_AGC | preset 8 / enabled |
 | FFT Average / WF Base / WF Range | 0.5 / 27 / 11 |
@@ -581,10 +582,12 @@ The trailing configuration fields and `cs_frame.header_errors` extend ABI v1
 with size checks. The `tables_sha256` diagnostic member retains the
 size and memory offset of the 65-character field. C/C++ consumers
 must be recompiled with the current public names. The current ABI is v2:
-acquisition arrays can contain up to 10 simultaneous FGB channels,
+acquisition arrays can contain up to 20 simultaneous FGB channels,
 with corresponding telemetry, FFT markers, and FM audio selection.
-The FGB "max candidates" setting is saved in Settings: 5 by default,
-from 1 to 10, applying to reception and playback, including with a validated profile.
+Acquisition getters recognize legacy 10-channel layouts by output size and preserve
+their channel, noise and capacity-counter offsets.
+The FGB "max candidates" setting is saved in Settings: 10 by default,
+from 1 to 20, applying to reception and playback, including with a validated profile.
 On the command line: `--fgb-max-candidates N`.
 `--fgb-exclude-band OFFSET_HZ DEVIATION_HZ` excludes candidate frequencies in an
 inclusive center-relative band; repeat up to six times. The C API exposes these

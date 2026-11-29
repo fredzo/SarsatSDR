@@ -32,7 +32,7 @@ namespace cospas {
 
 using Sample = std::complex<float>;
 using Bits = std::vector<std::uint8_t>;
-inline constexpr std::size_t fgb_channel_count = 10;
+inline constexpr std::size_t fgb_channel_count = 20;
 
 struct BchResult {
     Bits bits;
@@ -75,14 +75,14 @@ struct DecoderSettings {
     float sgb_filter{0.5f};
     float sgb_phase_gain{0.83f};
     float sgb_frequency_gain{3.81f};
-    int sgb_max_errors{5};
+    int sgb_max_errors{6};
     float sgb_feedback{4.0f};
     int fgb_header_errors{2};
     int fgb_bch2_max_errors{2};
     bool show_fgb_bch_failures{false};
     bool fgb_normal{true};
     bool fgb_self_test{true};
-    int fgb_max_candidates{5};
+    int fgb_max_candidates{10};
     struct FgbFrequencyBand { double offset_hz{}, deviation_hz{}; };
     std::vector<FgbFrequencyBand> fgb_excluded_bands;
 };

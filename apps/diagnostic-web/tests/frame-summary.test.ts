@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { beaconLocator, geoUrl } from "@sarsat/shared/beacon-position";
-import { fitExtraFields, formatFieldFrequencies, frameDetailType, frameSummary, frameTableLayout, headerStatus, receivedTime } from "../../mobile/src/frame-summary";
+import { countryStatus, fitExtraFields, formatFieldFrequencies, frameDetailType, frameSummary, frameTableLayout, headerStatus, receivedTime } from "../../mobile/src/frame-summary";
 
 const frame = (generation: 1 | 2, fields: NonNullable<Frame["fields"]>): Frame => ({
   generation, mode: "normal", timeSeconds: 0, frequencyOffsetHz: 0, beaconType: generation === 1 ? "EPIRB" : "ELT",
@@ -34,6 +34,14 @@ const field = (name: string, value: string, section = "Identification") => ({ na
 test("Geo navigation uses signed decimal coordinates with six fractional digits", () => {
   assert.equal(geoUrl(48.123333, -1.234444), "geo:48.123333,-1.234444");
   assert.equal(geoUrl(-33.5, 0), "geo:-33.500000,0.000000");
+});
+
+test("Country labels retain the decoded MID and distinguish unknown from unavailable countries", () => {
+  assert.deepEqual(countryStatus("FRA(228) - France"), { short: "FRA(228)", unknown: false });
+  assert.deepEqual(countryStatus("UNK(1023) - Unknown country"), { short: "UNK(1023)", unknown: true });
+  assert.deepEqual(countryStatus("UNK"), { short: "UNK", unknown: true });
+  assert.deepEqual(countryStatus(undefined), { short: "—", unknown: false });
+  assert.deepEqual(countryStatus("France"), { short: "France", unknown: false });
 });
 
 test("FGB summary uses decoded data and formats the position", () => {
@@ -140,16 +148,20 @@ test("Table header mismatch badges stay compact while preserving the full access
 
 test("Tablet frame columns fit the pane with header errors and corrected BCH badges without widening Mode", () => {
   const rows = [{
-    values: ["00:00:00.000", "SGB", "SYSTM", "H3", "406.051", "JN03rn74"],
+    values: ["00:00:00.000", "SGB", "SYSTM", "H3", "406.051", "FRA(228)", "JN03rn74"],
     bch: ["BCH1 corr. 3", "BCH2 corr. 2"],
   }];
   for (const [glyphWidth, paneWidth] of [[6.6, 460], [7.2, 460], [8, 510]]) {
     const { widths, padding } = frameTableLayout(rows, glyphWidth, paneWidth);
     assert.ok(widths.reduce((sum, width) => sum + width, 0) <= paneWidth, "No horizontal overflow on the tablet");
     assert.equal(widths[3], widths[1], "Mode stays as narrow as its four-character heading");
-    assert.ok(widths[0] >= 11 * glyphWidth + 2 * padding, "Do not truncate reception time");
-    assert.ok(widths[6] >= 12 * glyphWidth * 10 / 11 + 12 + 2 * padding, "Keep correction counts fully visible");
+    assert.ok(widths[0] >= 12 * glyphWidth + 2 * padding, "Do not truncate reception time");
+    assert.ok(widths[5] >= 8 * glyphWidth + 2 * padding, "Keep country and MID visible");
+    assert.ok(widths[7] >= 12 * glyphWidth * 10 / 11 + 12 + 2 * padding, "Keep correction counts fully visible");
   }
+  const unknown = frameTableLayout([{ ...rows[0], countryUnknown: true,
+    values: rows[0].values.map((value, n) => n === 5 ? "UNK(1023)" : value) }], 7.2, 510);
+  assert.ok(unknown.widths[5] >= 9 * 7.2 * 10 / 11 + 12 + 2 * unknown.padding, "Reserve the red badge border and padding");
   const wide = frameTableLayout(rows, 7.2, 800);
   assert.equal(wide.padding, 9, "Keep existing spacing when there is room");
   const narrow = frameTableLayout(rows, 7.2, 250);

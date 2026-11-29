@@ -37,7 +37,7 @@ import { DecoderCapacityIndicators, fftMaxDb } from "@sarsat/shared/spectrum-dis
 import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
-import { fitExtraFields, formatFieldFrequencies, frameBadgeFontSize, frameDetailType, frameSummary,
+import { countryStatus, fitExtraFields, formatFieldFrequencies, frameBadgeFontSize, frameDetailType, frameSummary,
   frameTableFontSize, frameTableHeaders, frameTableLayout, headerStatus, receivedTime } from "./frame-summary";
 import type { Transport } from "./transport-types";
 import { AcquisitionSpinner, type CountdownStart } from "./AcquisitionSpinner";
@@ -163,17 +163,17 @@ const numericSettings: { key: keyof Pick<Settings, "fgbAlpha" | "fgbBeta" | "fgb
   { key: "fgbAlpha", label: "FGB PLL Alpha" },
   { key: "fgbBeta", label: "FGB PLL Beta" },
   { key: "fgbZeta", label: "FGB PLL Zeta" },
-  { key: "fgbMaxErrors", label: "FGB BCH-1 max errors", max: 3 },
-  { key: "fgbBch2MaxErrors", label: "FGB BCH-2 max errors", max: 2 },
-  { key: "fgbHeaderErrors", label: "FGB header max errors", max: 3 },
-  { key: "fgbMaxCandidates", label: "FGB max candidates · 1–10", min: 1, max: 10 },
+  { key: "fgbMaxErrors", label: "FGB BCH-1 max corrections", max: 3 },
+  { key: "fgbBch2MaxErrors", label: "FGB BCH-2 max corrections", max: 2 },
+  { key: "fgbHeaderErrors", label: "FGB header max corrections", max: 3 },
+  { key: "fgbMaxCandidates", label: "FGB max candidates · 1–20", min: 1, max: 20 },
   { key: "sgbThreshold", label: "SGB Detection", max: 512 },
   { key: "sgbPhaseGain", label: "SGB PLL Alpha" },
   { key: "sgbFrequencyGain", label: "SGB PLL Beta" },
   { key: "sgbFilter", label: "SGB PLL TC", max: 1 },
   { key: "sgbFeedback", label: "SGB PLL FB" },
   { key: "searchDepth", label: "SGB Search Depth", min: 3, max: 9 },
-  { key: "sgbMaxErrors", label: "SGB BCH max errors", max: 6 },
+  { key: "sgbMaxErrors", label: "SGB BCH max corrections", max: 6 },
 ];
 
 function Button({ title, onPress, disabled, kind, icon: Icon, backgroundColor, iconOnly, style }: { title: string; onPress: () => void; disabled?: boolean;
@@ -541,8 +541,8 @@ function Signal({ entry }: { entry: Entry | undefined }) {
     </View>;
 }
 const frameRowHeight = 62;
-const FrameRow = memo(function FrameRow({ entry, index, locator, widths, padding, selected, compact, select }: {
-  entry: Entry; index: number; locator: string; widths: number[]; padding: number;
+const FrameRow = memo(function FrameRow({ entry, index, locator, country, widths, padding, selected, compact, select }: {
+  entry: Entry; index: number; locator: string; country: ReturnType<typeof countryStatus>; widths: number[]; padding: number;
   selected: boolean; compact: boolean; select: (id: number) => void;
 }) {
   const cell = { paddingHorizontal: padding };
@@ -558,15 +558,20 @@ const FrameRow = memo(function FrameRow({ entry, index, locator, widths, padding
       <View style={s.tableModeIcon}><ModeIcon mode={entry.frame.mode} /></View>{!compact && headerBadge(entry.frame, true)}
     </View>
     <Text style={[s.td, s.mono, cell, { width: widths[4] }]}>{frameMhz(entry)}</Text>
-    <Text style={[s.td, s.mono, cell, { width: widths[5] }]}>{locator}</Text>
-    <View style={[s.tableBadges, cell, { width: widths[6] }]}>{bchBadges(entry.frame, true)}</View>
+    <View style={[cell, { width: widths[5], alignItems: "center", gap: 3 }]}>
+      {country.unknown ? <Badge text={country.short} tone="invalid" /> :
+        <Text style={[s.td, s.mono, { paddingHorizontal: 0, paddingVertical: 0 }]}>{country.short}</Text>}
+      {locator !== "—" && <MapPin size={14} color="#409cff" accessibilityLabel="Frame has coordinates" />}
+    </View>
+    <Text style={[s.td, s.mono, cell, { width: widths[6] }]}>{locator}</Text>
+    <View style={[s.tableBadges, cell, { width: widths[7] }]}>{bchBadges(entry.frame, true)}</View>
   </Pressable>;
 });
 const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidth, compact = false, filtered = false }: {
   entries: Entry[]; active: Entry | undefined; select: (id: number) => void; compact?: boolean; filtered?: boolean;
   glyphWidth: number | null;
 }) {
-  const rows = useRef<FlatList<{ entry: Entry; locator: string; index: number }>>(null);
+  const rows = useRef<FlatList<{ entry: Entry; locator: string; country: ReturnType<typeof countryStatus>; index: number }>>(null);
   const [tableWidth, setTableWidth] = useState(0);
   const viewport = useRef({ y: 0, height: 0 });
   const revealSelection = () => {
@@ -583,13 +588,14 @@ const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidt
   }, [active?.id, entries]);
   const tableRows = useMemo(() => entries.map((entry, index) => {
     const locator = beaconLocator(entry.frame)?.slice(0, 8) ?? "—";
-    const values = ["00:00:00.000", entry.frame.generation === 1 ? "FGB" : "SGB", entry.frame.beaconType, "", frameMhz(entry), locator];
+    const country = countryStatus(frameSummary(entry.frame).country);
+    const values = ["00:00:00.000", entry.frame.generation === 1 ? "FGB" : "SGB", entry.frame.beaconType, "", frameMhz(entry), country.short, locator];
     if (!compact) values[3] = headerStatus(entry.frame, true)?.text ?? "";
-    return { entry, index, locator, values, bch: entry.frame.bch.map((_, n) => bchStatus(entry.frame, n, true).text) };
+    return { entry, index, locator, country, countryUnknown: country.unknown, values, bch: entry.frame.bch.map((_, n) => bchStatus(entry.frame, n, true).text) };
   }).reverse(), [entries, compact]);
   const layout = useMemo(() => glyphWidth === null || tableWidth === 0 ? null
     : frameTableLayout(tableRows, glyphWidth, tableWidth), [tableRows, glyphWidth, tableWidth]);
-  const renderRow = useCallback(({ item }: { item: { entry: Entry; locator: string; index: number } }) =>
+  const renderRow = useCallback(({ item }: { item: { entry: Entry; locator: string; country: ReturnType<typeof countryStatus>; index: number } }) =>
     layout && <FrameRow {...item} widths={layout.widths} padding={layout.padding}
       selected={active?.id === item.entry.id} compact={compact} select={select} />,
   [layout, active?.id, compact, select]);
@@ -599,7 +605,8 @@ const FrameTable = memo(function FrameTable({ entries, active, select, glyphWidt
       layout && <ScrollView horizontal style={s.fill} contentContainerStyle={{ minWidth: "100%" }}>
         <View style={{ minWidth: "100%", width: layout.widths.reduce((a, b) => a + b, 0), flex: 1 }}>
           <View style={[s.tr, s.th]}>{frameTableHeaders.map((name, n) =>
-            <Text key={name} style={[s.thText, s.mono, { width: layout.widths[n], paddingHorizontal: layout.padding }]}>{name}</Text>)}</View>
+            <Text key={name} style={[s.thText, s.mono, { width: layout.widths[n], paddingHorizontal: layout.padding },
+              name === "Country" && { textAlign: "center" }]}>{name}</Text>)}</View>
           <FlatList ref={rows} data={tableRows} renderItem={renderRow} keyExtractor={item => String(item.entry.id)}
             extraData={active?.id} style={s.fill} nestedScrollEnabled accessibilityLabel="Frame rows"
             initialNumToRender={8} maxToRenderPerBatch={8} windowSize={3}
@@ -615,6 +622,7 @@ function CompactFrameDetails({ entry }: { entry: Entry }) {
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
   const summary = frameSummary(entry.frame);
+  const country = countryStatus(summary.country);
   const [height, setHeight] = useState(0);
   const [baseHeights, setBaseHeights] = useState<[number, number]>([0, 0]);
   const [fieldHeights, setFieldHeights] = useState<(number | undefined)[]>([]);
@@ -638,7 +646,8 @@ function CompactFrameDetails({ entry }: { entry: Entry }) {
         <View style={s.locationRow}>
           <View style={[s.fill, s.summaryBase]}>
             <Text style={s.summaryLine}><Text style={s.summaryLabel}>Location: </Text>{summary.position?.locator ?? summary.positionStatus ?? "Not available"}</Text>
-            <Text style={s.summaryLine}>{summary.country ?? "Country not available"}</Text>
+            {country.unknown ? <View style={s.badges}><Badge text={summary.country ?? country.short} tone="invalid" /></View> :
+              <Text style={s.summaryLine}>{summary.country ?? "Country not available"}</Text>}
             {summary.position && <>
               <Text style={s.summaryLine}>{summary.position.dms}</Text>
               <Text style={s.summaryLine}>{summary.position.decimal}</Text>
@@ -723,8 +732,9 @@ const FrameDetail = memo(function FrameDetail({ entry, compact = false }: { entr
           {fields.filter(field => field.section === section).map((field, n) =>
             <View key={n} style={s.fullFieldRow}>
               <Text selectable style={[s.fieldName, section === "Emergency" && s.emergencyLabel]}>{field.name}</Text>
-              <Text selectable style={s.fieldValue}>{section === "Identification" && field.name === "Type"
-                ? frameDetailType(field.value) : formatFieldFrequencies(field.value)}</Text>
+              {field.name === "Country" && countryStatus(field.value).unknown ? <Badge text={field.value} tone="invalid" /> :
+                <Text selectable style={s.fieldValue}>{section === "Identification" && field.name === "Type"
+                  ? frameDetailType(field.value) : formatFieldFrequencies(field.value)}</Text>}
             </View>)}
           {(section === "Location" || section === "Encoded GNSS Location") && beaconLocator(entry.frame) &&
             <View style={s.fullFieldRow}><Text style={s.fieldName}>Locator</Text>
@@ -824,7 +834,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [frequencyFiltersOpen, setFrequencyFiltersOpen] = useState(false);
-  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(5);
+  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(10);
   const [recordingFile, setRecordingFile] = useState<string | null>(null);
   const [lastRecording, setLastRecording] = useState("");
   const [recordingPending, setRecordingPending] = useState(false);
@@ -891,6 +901,12 @@ export default function App() {
   const [fgbDetections, setFgbDetections] = useState(0);
   const capacityIndicators = useRef(new DecoderCapacityIndicators());
   const [capacityClipped, setCapacityClipped] = useState(capacityIndicators.current.clipped);
+  useEffect(() => {
+    const next = capacityIndicators.current.nextChangeAt;
+    if (next === null) return;
+    const timer = setTimeout(() => setCapacityClipped(capacityIndicators.current.tick()), Math.max(0, next - performance.now()));
+    return () => clearTimeout(timer);
+  }, [capacityClipped]);
   const previousFgbCandidates = useRef(0);
   const [metrics, setMetrics] = useState<{ samples: number; diagnostics: Diagnostics; gainIndex?: number; clippedSamples?: number } | null>(null);
   const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number } | null>(null);
@@ -1128,7 +1144,7 @@ export default function App() {
     onFgbClipReset={() => resetCapacityIndicator("fgb")}
     onSgbClipReset={() => resetCapacityIndicator("sgb")}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
-    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
+    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 10} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;
   const frameActions = <View style={[s.row, { padding: 8 }]}>
     <View style={s.fill}><Text style={[s.h3, { marginBottom: 0 }]}>FRAMES ({frameCount})</Text>
@@ -1147,7 +1163,10 @@ export default function App() {
     {frequencyFiltersOpen && <FrequencyFiltersPopup filters={reception.fgbFrequencyFilters} centerHz={Math.round(center * 1e6)}
       save={filters => changeReception("fgbFrequencyFilters", filters)} close={() => setFrequencyFiltersOpen(false)} />}
     <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      style={s.tableMeasure} onLayout={event => setGlyphWidth(event.nativeEvent.layout.width / 10)}>0000000000</Text>
+      style={s.tableMeasure} onLayout={event => {
+        // Layout measurements can round down to whole pixels.
+        setGlyphWidth((event.nativeEvent.layout.width + 1) / 10);
+      }}>0000000000</Text>
     {confirmDefaults && <ActionPopup title={`Restore ${confirmDefaults} default settings?`} close={() => setConfirmDefaults(null)} actions={[
       { label: "Cancel", icon: X, run: () => {} },
       { label: "Restore default settings", icon: RefreshCw, kind: "stop", run: () => {
@@ -1290,7 +1309,7 @@ export default function App() {
             {playback.settings.fgb && `\nOverPeak ${playback.settings.fgbOverPeakDb} dB · Avg ${playback.settings.fgbAverage}` +
               `\nRunTime ${playback.settings.fgbRuntimeMs} ms · Candidates ${playback.settings.fgbMaxCandidates}` +
               `\nPLL Alpha ${playback.settings.fgbAlpha} · Beta ${playback.settings.fgbBeta} · Zeta ${playback.settings.fgbZeta}` +
-              `\nMax errors: BCH-1 ${playback.settings.fgbMaxErrors} · BCH-2 ${playback.settings.fgbBch2MaxErrors} · Header ${playback.settings.fgbHeaderErrors}`}
+              `\nMax corrections: BCH-1 ${playback.settings.fgbMaxErrors} · BCH-2 ${playback.settings.fgbBch2MaxErrors} · Header ${playback.settings.fgbHeaderErrors}`}
             </Text>
             : info ? <Text style={[s.p, { color: "#ff8484" }]}>No validated profile. Select manual mode.</Text>
             : <Text style={s.p}>Loading capture profiles...</Text>

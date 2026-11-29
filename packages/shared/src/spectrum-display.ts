@@ -28,8 +28,7 @@ export const spectrumColors = {
   fillStops: [0, .25, .48, .64, .82, 1],
   grid: "#335555", labels: "#99baba", trace: "#00ffff",
 };
-export const candidateColors = ["#800040", "#ff8080", "#008000", "#ff0000", "#ff901e",
-  "#ffe443", "#00ffff", "#6ea6f2", "#c080ff", "#ffffff"] as const;
+export const candidateColor = "#ffe443";
 export const waterfallBins = 1024, waterfallRows = 281, waterfallLineMs = 100;
 export const waterfallVisibleRows = (speed: number) => 70 / speed;
 
@@ -39,17 +38,34 @@ export const detectionSegments = (detections: number, maximum: number) =>
 export class DecoderCapacityIndicators {
   private previous = { fgb: 0, sgb: 0 };
   private held = { fgb: false, sgb: false };
+  private expires: { fgb: number | null; sgb: number | null } = { fgb: null, sgb: null };
+  nextChangeAt: number | null = null;
   get clipped() { return this.held; }
   beginSession() { this.previous = { fgb: 0, sgb: 0 }; }
-  update(fgb: number, sgb: number) {
-    this.held = { fgb: this.held.fgb || fgb > this.previous.fgb,
-      sgb: this.held.sgb || sgb > this.previous.sgb };
+  update(fgb: number, sgb: number, now = performance.now()) {
+    if (fgb > this.previous.fgb) this.expires.fgb = now + 180000;
+    if (sgb > this.previous.sgb) this.expires.sgb = now + 180000;
     this.previous = { fgb, sgb };
+    return this.tick(now);
+  }
+  tick(now = performance.now()) {
+    this.nextChangeAt = null;
+    const lit = (generation: "fgb" | "sgb") => {
+      const end = this.expires[generation];
+      if (end === null) return false;
+      if (now >= end) { this.expires[generation] = null; return false; }
+      const blinking = now >= end - 3000;
+      const phase = blinking ? Math.floor((now - (end - 3000)) / 125) : 0;
+      const next = blinking ? Math.min(end, end - 3000 + (phase + 1) * 125) : end - 3000;
+      this.nextChangeAt = this.nextChangeAt === null ? next : Math.min(this.nextChangeAt, next);
+      return !blinking || phase % 2 === 0;
+    };
+    this.held = { fgb: lit("fgb"), sgb: lit("sgb") };
     return this.held;
   }
-  clear(generation: "fgb" | "sgb") {
-    this.held = { ...this.held, [generation]: false };
-    return this.held;
+  clear(generation: "fgb" | "sgb", now = performance.now()) {
+    this.expires[generation] = null;
+    return this.tick(now);
   }
 }
 
@@ -150,7 +166,7 @@ export function persistSpectrum(levels: number[], previous: number[], elapsed: n
 }
 
 export const fftMinDb = -150, fftMaxDb = -110;
-export const fftMaxLimitDb = -60;
+export const fftMaxLimitDb = -40;
 
 export function adjustFftMaxDb(top: number, direction: -1 | 1) {
   return Math.max(fftMaxDb, Math.min(fftMaxLimitDb, top + direction * 10));
@@ -192,14 +208,14 @@ export class FftAutoRange {
 }
 
 export function fftGridLines(top: number) {
-  const step = top - fftMinDb <= 50 ? 5 : 10;
+  const step = top - fftMinDb <= 50 ? 5 : top - fftMinDb > 100 ? 20 : 10;
   const levels = Array.from({ length: Math.floor((top - fftMinDb) / step) + 1 }, (_, n) => top - n * step);
   if (levels[levels.length - 1] !== fftMinDb) levels.push(fftMinDb);
   return levels;
 }
 
 export function fftLabels(top: number, compact: boolean) {
-  const step = compact && top - fftMinDb > 50 ? 20 : 10;
+  const step = top - fftMinDb > 100 || compact && top - fftMinDb > 50 ? 20 : 10;
   const labels = Array.from({ length: Math.floor((top - fftMinDb) / step) + 1 }, (_, n) => top - n * step);
   if (labels[labels.length - 1] !== fftMinDb) labels.push(fftMinDb);
   return labels;

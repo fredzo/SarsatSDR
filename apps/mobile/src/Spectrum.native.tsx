@@ -23,7 +23,7 @@ import { Text, View, StyleSheet, type LayoutChangeEvent } from "react-native";
 import { AlphaType, Canvas, Circle, ColorType, DashPathEffect, Fill, FilterMode, ImageShader, LinearGradient, MipmapMode,
   Path, Shader, Skia, Text as SkiaText, matchFont, vec, type SkImage } from "@shopify/react-native-skia";
 import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
-import { candidateColors, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
+import { candidateColor, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
   persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
 import { DetectionActivity } from "./DetectionActivity";
@@ -224,7 +224,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
           const level = held + calibrationDb;
           if (frequency < startHz || frequency > startHz + bandwidthHz || level < fftMinDb) return null;
           return <Circle key={channel.channel} cx={abscissa((frequency - startHz) / bandwidthHz)} cy={ordinate(level)} r={5}
-            color={candidateColors[channel.channel]} />;
+            color={candidateColor} />;
         })}
       </Canvas>
       {!fftAutomatic && <FftScaleControls top={fftTop} onChange={onFftTopChange} />}
@@ -246,7 +246,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     <View style={styles.legend} accessibilityLabel="Active FGB channels">
       <Text style={styles.legendText}>Active FGB trials · before BCH validation:</Text>
       {channels.length ? channels.map(channel => <View key={channel.channel} style={styles.legendItem}>
-        <View style={[styles.dot, { backgroundColor: candidateColors[channel.channel] }]} />
+        <View style={[styles.dot, { backgroundColor: candidateColor }]} />
         <Text style={styles.legendText}>{channel.channel + 1} · {((centerHz + channel.frequencyOffsetHz) / 1e6).toFixed(3)} MHz</Text>
       </View>) : <Text style={styles.legendText}>none</Text>}
     </View></>}

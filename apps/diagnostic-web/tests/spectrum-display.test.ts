@@ -25,12 +25,45 @@ import { nativeEventSchema, type SpectrumEvent } from "@sarsat/shared/protocol";
 
 test("FGB meter fills proportionally to the candidate limit and saturates at ten LEDs", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(count => detectionSegments(count, 5)), [0, 2, 4, 6, 8, 10, 10]);
-  for (let maximum = 1; maximum <= 10; maximum++) {
+  for (let maximum = 1; maximum <= 20; maximum++) {
     assert.equal(detectionSegments(maximum, maximum), 10);
     assert.equal(detectionSegments(0, maximum), 0);
     assert.equal(detectionSegments(1, maximum), Math.ceil(10 / maximum));
   }
   assert.equal(detectionSegments(3, 10), 3, "SGB keeps its one-LED-per-detection scale");
+});
+
+test("CLP expires three minutes after the latest new event, blinking for the final three seconds", () => {
+  const capacity = new DecoderCapacityIndicators();
+  capacity.update(1, 0, 0);
+  assert.equal(capacity.nextChangeAt, 177000);
+  assert.deepEqual(capacity.tick(176999), { fgb: true, sgb: false });
+  assert.deepEqual(capacity.tick(177000), { fgb: true, sgb: false });
+  assert.equal(capacity.nextChangeAt, 177125);
+  assert.deepEqual(capacity.tick(177125), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.tick(177250), { fgb: true, sgb: false });
+  assert.deepEqual(capacity.update(1, 0, 177375), { fgb: false, sgb: false }, "Unchanged counters do not restart the delay");
+  assert.deepEqual(capacity.update(2, 1, 177400), { fgb: true, sgb: true }, "New events stop blinking and restart the delay");
+  capacity.clear("fgb", 177500);
+  assert.deepEqual(capacity.tick(354525), { fgb: false, sgb: false });
+  capacity.beginSession();
+  assert.deepEqual(capacity.tick(354650), { fgb: false, sgb: true }, "Session changes preserve running timers");
+  assert.deepEqual(capacity.tick(357400), { fgb: false, sgb: false });
+  assert.equal(capacity.nextChangeAt, null);
+  assert.deepEqual(capacity.update(0, 0, 357500), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.update(0, 1, 357600), { fgb: false, sgb: true });
+});
+
+test("CLP timers remain independent and expired events cannot relight them", () => {
+  const capacity = new DecoderCapacityIndicators();
+  capacity.update(1, 0, 0);
+  capacity.update(1, 1, 1000);
+  assert.deepEqual(capacity.tick(180000), { fgb: false, sgb: true });
+  assert.deepEqual(capacity.tick(181000), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.update(1, 1, 181100), { fgb: false, sgb: false });
+  capacity.update(2, 1, 181200);
+  assert.deepEqual(capacity.clear("fgb", 181300), { fgb: false, sgb: false });
+  assert.equal(capacity.nextChangeAt, null);
 });
 
 test("CLP latches native capacity events independently until acknowledged, across sessions", () => {
@@ -79,15 +112,15 @@ test("FFT clips strong and calibrated peaks at -110 dB without moving quieter or
 test("FFT range changes by ten dB and stops at both upper-limit bounds", () => {
   let top = fftMaxDb;
   const increasing = [top];
-  for (let n = 0; n < 7; ++n) increasing.push(top = adjustFftMaxDb(top, 1));
-  assert.deepEqual(increasing, [-110, -100, -90, -80, -70, -60, -60, -60]);
+  for (let n = 0; n < 9; ++n) increasing.push(top = adjustFftMaxDb(top, 1));
+  assert.deepEqual(increasing, [-110, -100, -90, -80, -70, -60, -50, -40, -40, -40]);
   const decreasing = [top];
-  for (let n = 0; n < 7; ++n) decreasing.push(top = adjustFftMaxDb(top, -1));
-  assert.deepEqual(decreasing, [-60, -70, -80, -90, -100, -110, -110, -110]);
+  for (let n = 0; n < 9; ++n) decreasing.push(top = adjustFftMaxDb(top, -1));
+  assert.deepEqual(decreasing, [-40, -50, -60, -70, -80, -90, -100, -110, -110, -110]);
 });
 
 test("Expanded FFT reveals previously clipped bursts while preserving its floor and both endpoint labels", () => {
-  for (const top of [-110, -100, -90, -80, -70, -60]) {
+  for (const top of [-110, -100, -90, -80, -70, -60, -50, -40]) {
     assert.equal(fftOrdinate(top, top, 230), 12);
     assert.equal(fftOrdinate(-150, top, 230), 212);
     for (const compact of [false, true]) {
@@ -103,7 +136,7 @@ test("Expanded FFT reveals previously clipped bursts while preserving its floor 
 });
 
 test("FFT grid never exceeds eleven horizontal lines and includes every numeric marker", () => {
-  for (const top of [-110, -100, -90, -80, -70, -60]) {
+  for (const top of [-110, -100, -90, -80, -70, -60, -50, -40]) {
     const grid = fftGridLines(top);
     assert.ok(grid.length <= 11);
     assert.equal(grid[0], top);
@@ -141,7 +174,18 @@ test("FFT Auto settles without alternating adjacent ranges, then steps down when
     if (next !== top) changes.push(top = next);
   }
   assert.deepEqual(changes, [-100, -90, -100, -110]);
-  for (let time = 51; time <= 56; time += .5) assert.equal(auto.update([-50], -60, time), -60);
+  for (let time = 51; time <= 56; time += .5) assert.equal(auto.update([-50], -40, time), -40);
+});
+
+test("FFT Auto reaches the two extended ranges without exceeding -40 dB", () => {
+  const auto = new FftAutoRange();
+  let top = -60;
+  const changes: number[] = [];
+  for (let time = 0; time <= 15; time += .5) {
+    const next = auto.update([-50, -50, -50, -140], top, time);
+    if (next !== top) changes.push(top = next);
+  }
+  assert.deepEqual(changes, [-50, -40]);
 });
 
 test("FFT Auto resets interrupted observations and accounts for RF calibration", () => {
@@ -275,19 +319,19 @@ test("Waterfall recolors stored history without resetting chronology or painting
   assert.deepEqual([...buffer.pixels.subarray(waterfallBins * 8, waterfallBins * 8 + 4)], [0, 0, 0, 255]);
 });
 
-test("Acquisition telemetry accepts ten FGB candidates and rejects extra channels, duplicates and invalid levels", () => {
+test("Acquisition telemetry accepts twenty FGB candidates and rejects extra channels, duplicates and invalid levels", () => {
   const channel = { channel: 0, frequencyOffsetHz: -24975, levelDbfs: -50 };
   assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: [channel] }).success, true);
   const capacity = nativeEventSchema.parse({ type: "acquisition", channels: [], fgbCapacityRejections: 2, sgbCapacityExceedances: 1 });
   assert.equal(capacity.type === "acquisition" && capacity.fgbCapacityRejections, 2);
   for (const value of [-1, 1.5, Infinity])
     assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: [], sgbCapacityExceedances: value }).success, false);
-  const simultaneous = Array.from({ length: 10 }, (_, n) =>
+  const simultaneous = Array.from({ length: 20 }, (_, n) =>
     ({ ...channel, channel: n, frequencyOffsetHz: -27000 + 6000 * n }));
   assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels: simultaneous }).success, true);
-  for (const channels of [[channel, channel], [{ ...channel, channel: 10 }],
+  for (const channels of [[channel, channel], [{ ...channel, channel: 20 }],
     [{ ...channel, levelDbfs: Infinity }], [...simultaneous, channel]])
     assert.equal(nativeEventSchema.safeParse({ type: "acquisition", channels }).success, false);
-  assert.equal(nativeEventSchema.safeParse({ type: "fmAudio", channel: 9, pcm: "AAA=" }).success, true);
-  assert.equal(nativeEventSchema.safeParse({ type: "fmAudio", channel: 10, pcm: "AAA=" }).success, false);
+  assert.equal(nativeEventSchema.safeParse({ type: "fmAudio", channel: 19, pcm: "AAA=" }).success, true);
+  assert.equal(nativeEventSchema.safeParse({ type: "fmAudio", channel: 20, pcm: "AAA=" }).success, false);
 });
