@@ -806,7 +806,7 @@ function OfficialDetail({ entry }: { entry: Entry | undefined }) {
       }} />
       <Button title="Share" icon={Share2} onPress={() => { setError(""); setSharing(true); }} />
     </View>
-    {sharing && <ActionPopup title="Share frame" close={() => setSharing(false)} actions={[
+    {sharing && <ActionPopup title="Share frame" close={() => setSharing(false)} qrValues={[url]} actions={[
       { label: "Copy Data", icon: Copy, run: () => { void copyText(entry.frame.correctedHex).catch(report); } },
       { label: "Copy URL", icon: Copy, run: () => { void copyText(url).catch(report); } },
       { label: "Share Data", icon: Share2, run: () => { void shareContent(entry.frame.correctedHex).catch(report); } },
@@ -846,27 +846,27 @@ export default function App() {
     fftAutomatic, waterfallAutomatic, calibrationDb, average, waterfallSpeed } = saved;
   const preferencesReady = receptionReady && savedReady;
   const [confirmDefaults, setConfirmDefaults] = useState<"Audio" | "RTL-SDR" | "Receiver" | "Filtering" | null>(null);
-  const settingsScroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const settingsScrollOffset = useRef(0);
-  const revealSettingsInput = useCallback(() => {
+  const inputScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const inputScrollOffset = useRef(0);
+  const revealFocusedInput = useCallback(() => {
     if (Platform.OS === "web") return;
     const input = TextInput.State.currentlyFocusedInput();
-    const scroll = settingsScroll.current;
+    const scroll = inputScroll.current;
     if (!input || !scroll) return;
     input.measureInWindow((_x, y, _width, height) => {
       scroll.measureInWindow((_left, top, _viewportWidth, viewportHeight) => {
         const bottom = Math.min(top + viewportHeight, Keyboard.metrics()?.screenY ?? Infinity);
         const delta = y < top + 24 ? y - top - 24 : Math.max(0, y + height + 24 - bottom);
-        if (delta) scroll.scrollTo({ y: Math.max(0, settingsScrollOffset.current + delta), animated: true });
+        if (delta) scroll.scrollTo({ y: Math.max(0, inputScrollOffset.current + delta), animated: true });
       });
     });
   }, []);
-  useEffect(() => { settingsScrollOffset.current = 0; }, [tab]);
+  useEffect(() => { inputScrollOffset.current = 0; }, [tab]);
   useEffect(() => {
-    if (tab !== "Settings") return;
-    const listener = Keyboard.addListener("keyboardDidShow", revealSettingsInput);
+    if (tab !== "Settings" && tab !== "Player") return;
+    const listener = Keyboard.addListener("keyboardDidShow", revealFocusedInput);
     return () => listener.remove();
-  }, [tab, revealSettingsInput]);
+  }, [tab, revealFocusedInput]);
   const playSound = useReceptionAudio(setError);
   const fmAudio = useRef<ReturnType<typeof createFmAudio> | null>(null);
   const playSoundRef = useRef(playSound);
@@ -1274,10 +1274,13 @@ export default function App() {
     </View>}
     {tab === "Map" && <View style={s.fixedPage}><MapPanel entry={activeFrame} /></View>}
     {tab === "Detail" && <View style={s.fixedPage}><OfficialDetail key={activeFrame?.id} entry={activeFrame} /></View>}
-    {tab === "Player" && <View style={s.fixedPage}>
+    {tab === "Player" && <KeyboardAvoidingView style={s.fixedPage} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <View style={[s.split, { padding: 0 }]}>
         <View style={{ flex: 3, minWidth: 0 }}>{spectrum(true)}</View>
         <View style={s.sideControls}>
+          <ScrollView ref={inputScroll} style={s.fill} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={16} onScroll={event => { inputScrollOffset.current = event.nativeEvent.contentOffset.y; }}
+            onLayout={revealFocusedInput}>
           <Text style={[s.h2, { marginBottom: 0 }]}>Player</Text>
             <Select narrow label="WAV capture" disabled={busy || !savedReady} value={sample} onChange={value => changeSaved("sample", value)}
               items={(info?.samples ?? []).map(name => ({ label: name, value: name }))} />
@@ -1286,7 +1289,8 @@ export default function App() {
             <Check label="Explicit DC removal" value={useSampleProfile ? playback?.removeDc ?? false : removeDc}
               disabled={busy || !savedReady || useSampleProfile} onChange={value => changeSaved("removeDc", value)} />
             <NumberField style={{ flexShrink: 1 }} label="Noise preroll · ms" disabled={busy || useSampleProfile}
-              value={prerollRemaining ?? (useSampleProfile ? playback?.noisePrerollMs ?? 0 : preroll)} onChange={value => changeSaved("preroll", value)} />
+              value={prerollRemaining ?? (useSampleProfile ? playback?.noisePrerollMs ?? 0 : preroll)}
+              onFocus={revealFocusedInput} onChange={value => changeSaved("preroll", value)} />
             <View style={s.row}>
               <View style={s.fill}>{rtlAcquisition
                 ? <Button kind="primary" backgroundColor="#b71c1c" icon={Circle} title={recordingFile ? "RECORDING" : "RECORD"}
@@ -1314,17 +1318,18 @@ export default function App() {
             : info ? <Text style={[s.p, { color: "#ff8484" }]}>No validated profile. Select manual mode.</Text>
             : <Text style={s.p}>Loading capture profiles...</Text>
             : <Text numberOfLines={2} style={s.p}>Manual mode: DSP settings from Settings.</Text>}
+          </ScrollView>
         </View>
       </View>
       <CaptureProgress elapsed={elapsed} duration={duration} recording={!!recordingFile} />
-    </View>}
+    </KeyboardAvoidingView>}
     {(tab === "Receiver" || tab === "Signal" || tab === "Settings") &&
     <KeyboardAvoidingView style={s.fill} enabled={tab === "Settings"} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-    <ScrollView ref={settingsScroll} key={tab} style={s.fill} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled"
-      scrollEventThrottle={16} onScroll={event => { settingsScrollOffset.current = event.nativeEvent.contentOffset.y; }}
+    <ScrollView ref={inputScroll} key={tab} style={s.fill} contentContainerStyle={{ paddingBottom: 12 }} keyboardShouldPersistTaps="handled"
+      scrollEventThrottle={16} onScroll={event => { inputScrollOffset.current = event.nativeEvent.contentOffset.y; }}
       onLayout={event => {
         if (tab === "Receiver") setReceiverHeight(event.nativeEvent.layout.height);
-        if (tab === "Settings") revealSettingsInput();
+        if (tab === "Settings") revealFocusedInput();
       }}>
       {tab === "Receiver" && <>
         <View style={[s.split, { flex: undefined, height: receiverHeight || 500 }]}>
@@ -1450,7 +1455,7 @@ export default function App() {
             <Check label="FGB countdown" value={reception.countdown} disabled={!preferencesReady}
               onChange={value => changeReception("countdown", value)} />
             <NumberField label="Countdown duration · seconds" value={reception.countdownSeconds} disabled={!preferencesReady}
-              onFocus={revealSettingsInput}
+              onFocus={revealFocusedInput}
               onChange={value => changeReception("countdownSeconds", value)} />
             <Check label="Countdown beep" value={reception.countdownBeep} disabled={!preferencesReady}
               onChange={value => changeReception("countdownBeep", value)} />
@@ -1479,16 +1484,16 @@ export default function App() {
                 ...(info?.devices ?? []).map(value => ({ value: `${value.bus}:${value.address}`,
                   label: `${value.vendorId.toString(16).padStart(4, "0")}:${value.productId.toString(16).padStart(4, "0")} · bus ${value.bus}, address ${value.address}` }))]} />
             <Button icon={Usb} title="REFRESH USB" disabled={busy} onPress={() => { void refresh().catch(reason => setError(String(reason))); }} />
-            <NumberField style={s.setting} label="Initial gain preset · 0–11" value={gain} disabled={busy || !savedReady} onFocus={revealSettingsInput} onChange={value => changeSaved("gain", value)} />
+            <NumberField style={s.setting} label="Initial gain preset · 0–11" value={gain} disabled={busy || !savedReady} onFocus={revealFocusedInput} onChange={value => changeSaved("gain", value)} />
             <View style={s.setting}><Check label="Front-End AGC" value={agc} disabled={busy || !savedReady} onChange={value => changeSaved("agc", value)} /></View>
-            <NumberField style={s.setting} label="RTL calibration · dB" value={calibrationDb} disabled={!savedReady} onFocus={revealSettingsInput} onChange={value => changeSaved("calibrationDb", value)} />
+            <NumberField style={s.setting} label="RTL calibration · dB" value={calibrationDb} disabled={!savedReady} onFocus={revealFocusedInput} onChange={value => changeSaved("calibrationDb", value)} />
           </View>
           </View>
           <View style={s.fieldset}><Text style={s.legend}>FGB</Text>
             <View style={s.settingsGrid}>
               {[0, 3, 6, 9].map(offset => <View key={offset} style={[s.row, { width: "100%", gap: 20 }]}>
                 {numericSettings.slice(offset, Math.min(offset + 3, 10)).map(field => <NumberField key={field.key} style={s.setting} label={field.label} disabled={busy || !settings}
-                  onFocus={revealSettingsInput} min={field.min ?? 0} max={field.max}
+                  onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max}
                   value={settings?.[field.key]} onChange={value => change(field.key, value)} />)}
               </View>)}
             </View>
@@ -1496,7 +1501,7 @@ export default function App() {
           <View style={s.fieldset}><Text style={s.legend}>SGB</Text>
           <View style={s.settingsGrid}>
             {numericSettings.filter(field => !field.key.startsWith("fgb")).map(field => <NumberField key={field.key} style={s.setting} label={field.label} disabled={busy || !settings}
-              onFocus={revealSettingsInput} min={field.min ?? 0} max={field.max}
+              onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max}
               value={settings?.[field.key]} onChange={value => change(field.key, value)} />)}
             <Select label="PRN alignment" value={String(settings?.prnAlignment ?? 2)} disabled={busy || !settings}
               onChange={value => change("prnAlignment", Number(value))}

@@ -322,7 +322,7 @@ It is separate from the built-in decoded fields in Frames.
 <ol>
 <li><strong>External decoder page.</strong> Receives the selected frame's corrected hexadecimal data and displays its interpretation. Scroll inside the page to read more. Its appearance and availability depend on the external service.</li>
 <li><strong>Open in browser.</strong> Opens the same message URL in the device's browser.</li>
-<li><strong>Share.</strong> Offers Copy Data, Copy URL, Share Data, and Share URL. Data means the corrected hexadecimal frame; URL means its external decoder link.</li>
+<li><strong>Share.</strong> Offers Copy Data, Copy URL, Share Data, and Share URL. Data means the corrected hexadecimal frame; URL means its external decoder link. A locally generated QR code to the right of the buttons contains that same URL, ready to scan on another device.</li>
 </ol>
 </td>
 </tr>
