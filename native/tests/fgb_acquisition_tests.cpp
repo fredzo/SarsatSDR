@@ -43,7 +43,8 @@ cospas::Bits word() {
 }
 
 std::vector<cospas::Sample> signal(bool broadband, float amplitude, double frequency = -16000,
-                                 std::uint32_t sample_rate = rate) {
+                                 std::uint32_t sample_rate = rate, double carrier_seconds = .16,
+                                 const cospas::Bits& bits = word()) {
     std::uint32_t random = 20261129;
     const auto noise = [&] {
         random = random * 1664525u + 1013904223u;
@@ -52,18 +53,17 @@ std::vector<cospas::Sample> signal(bool broadband, float amplitude, double frequ
         const double angle = 2 * std::numbers::pi * double(random) / 4294967296.0;
         return std::polar(float(std::sqrt(-2 * std::log(u))), float(angle));
     };
-    const auto bits = word();
     std::vector<cospas::Sample> samples(4 * sample_rate);
     for (std::size_t n = 0; n < samples.size(); ++n) {
         const double t = double(n) / sample_rate;
         samples[n] = .01f * noise();
         if (broadband && t >= 3.10 && t < 3.35) samples[n] += .25f * noise();
         const double local = t - 3.12;
-        if (local < 0 || local >= .52 || amplitude == 0) continue;
+        if (local < 0 || local >= carrier_seconds + double(bits.size()) / 400 || amplitude == 0) continue;
         double phase = 2 * std::numbers::pi * frequency * t;
-        if (local >= .16) {
-            const auto bit = std::min(std::size_t((local - .16) * 400), bits.size() - 1);
-            phase += (bits[bit] ? 1.1 : -1.1) * (int((local - .16) * 800) % 2 ? -1 : 1);
+        if (local >= carrier_seconds) {
+            const auto bit = std::min(std::size_t((local - carrier_seconds) * 400), bits.size() - 1);
+            phase += (bits[bit] ? 1.1 : -1.1) * (int((local - carrier_seconds) * 800) % 2 ? -1 : 1);
         }
         samples[n] += std::polar(amplitude, float(std::remainder(phase, 2 * std::numbers::pi)));
     }
@@ -74,11 +74,11 @@ struct Reception {
     std::vector<cospas::Frame> frames;
     int peak_slots{};
     std::uint64_t capacity_rejections{};
+    double target_start{-1}, target_end{-1};
 };
 
 Reception receive(std::span<const cospas::Sample> samples, int limit, double center, std::size_t chunk,
-                  std::uint32_t sample_rate = rate) {
-    cospas::DecoderSettings settings;
+                  std::uint32_t sample_rate = rate, cospas::DecoderSettings settings = {}) {
     settings.sgb = false;
     settings.fgb_max_candidates = limit;
     settings.center_frequency_hz = center;
@@ -89,6 +89,12 @@ Reception receive(std::span<const cospas::Sample> samples, int limit, double cen
         const auto& channels = stream.diagnostics().fgb_channels;
         result.peak_slots = std::max(result.peak_slots, int(std::count_if(channels.begin(), channels.end(),
             [](const auto& channel) { return channel.active; })));
+        const bool target = std::any_of(channels.begin(), channels.end(), [](const auto& channel) {
+            return channel.active && std::abs(channel.frequency_hz + 16000) < 1000;
+        });
+        const double time = double(std::min(n + chunk, samples.size())) / sample_rate;
+        if (target && result.target_start < 0) result.target_start = time;
+        if (!target && result.target_start >= 0 && result.target_end < 0) result.target_end = time;
     }
     stream.finish(result.frames);
     result.capacity_rejections = stream.diagnostics().fgb_capacity_rejections;
@@ -167,6 +173,104 @@ int main(int argc, char** argv) {
                         received.frames[0].time_seconds == expected.frames[0].time_seconds,
                         "Nominal RF prioritization or chunking changed a weak unpressured frame");
             }
+        }
+        const auto ordinary = receive(signal(false, .15f), 5, 406050000, 1600);
+        require(ordinary.frames.size() == 1, "Ordinary timing reference must decode");
+        const auto header_time = [](const cospas::Frame& frame) {
+            return frame.time_seconds + double(frame.fgb_bit_start_sample) / 7200;
+        };
+        for (const double carrier : {.34, .42}) {
+            const auto input = signal(false, .15f, -16000, rate, carrier);
+            for (const std::size_t chunk : {std::size_t(1600), std::size_t(4093)}) {
+                const auto received = receive(input, 5, 406050000, chunk);
+                require(received.frames.size() == 1 && received.frames[0].raw_bits == word() &&
+                        received.frames[0].corrected_bits == word() && received.frames[0].header_errors == 0 &&
+                        received.frames[0].bch_valid[0] && received.frames[0].bch_valid[1] &&
+                        received.frames[0].corrected_errors[0] == 0 && received.frames[0].corrected_errors[1] == 0,
+                        "A strong exact late header must recover the unchanged FGB word");
+                const auto& frame = received.frames[0];
+                require(std::abs(header_time(frame) - header_time(ordinary.frames[0]) - (carrier - .16)) < .003,
+                        "Sliding phase buffer changed absolute preamble time");
+                require(frame.phase_error.size() <= 4400 && frame.fgb_bit_start_sample >= 0 &&
+                        std::size_t(frame.fgb_bit_start_sample) + frame.raw_bits.size() * 18 <= frame.phase_error.size(),
+                        "Late FGB trace lost payload samples or exceeded the engineering protocol bound");
+                require(received.target_start >= 0 && received.target_end > received.target_start &&
+                        received.target_end - received.target_start <= .8 + double(chunk) / rate,
+                        "Late-header recovery exceeded the total 800 ms candidate lifetime");
+            }
+        }
+        {
+            auto input = signal(false, .15f, -16000, rate, .34);
+            for (std::size_t n = std::size_t(3.12 * rate); n < std::size_t(3.84 * rate); ++n) {
+                for (const double frequency : {-17000.0, -15000.0}) {
+                    const double phase = 2 * std::numbers::pi * frequency * double(n) / rate;
+                    input[n] += std::polar(.075f, float(std::remainder(phase, 2 * std::numbers::pi)));
+                }
+            }
+            const auto received = receive(input, 5, 406050000, 1600);
+            require(received.frames.empty() && received.target_start >= 0 && received.target_end > 0 &&
+                    received.target_end - received.target_start < .56,
+                    "A locally masked carrier qualified for late-header recovery");
+        }
+        {
+            auto short_word = word();
+            std::fill(short_word.begin() + 24, short_word.end(), 0);
+            short_word.resize(112);
+            const auto received = receive(signal(false, .15f, -16000, rate, .34, short_word),
+                                          5, 406050000, 1600);
+            require(received.frames.size() == 1 && received.frames[0].raw_bits == short_word &&
+                    received.frames[0].corrected_bits == short_word && received.frames[0].bch_valid[0] &&
+                    received.frames[0].bch_count == 1 &&
+                    std::size_t(received.frames[0].fgb_bit_start_sample) + 112 * 18 <=
+                        received.frames[0].phase_error.size(),
+                    "Late-header recovery changed a short frame or truncated its phase trace");
+        }
+        {
+            auto damaged = word();
+            damaged[7] ^= 1;
+            const auto input = signal(false, .15f, -16000, rate, .34, damaged);
+            const auto received = receive(input, 5, 406050000, 1600);
+            require(received.frames.empty() && received.target_start >= 0 && received.target_end > 0 &&
+                    received.target_end - received.target_start < .56,
+                    "A non-exact late header extended a candidate");
+        }
+        {
+            cospas::DecoderSettings settings;
+            settings.fgb_self_test = false;
+            const auto received = receive(signal(false, .15f, -16000, rate, .34),
+                                          5, 406050000, 1600, rate, settings);
+            require(received.frames.empty() && received.target_start >= 0 && received.target_end > 0 &&
+                    received.target_end - received.target_start < .56,
+                    "A disabled late-header mode extended a candidate");
+        }
+        for (const bool invalid_bch : {false, true}) {
+            auto damaged = word();
+            damaged[30] ^= 1;
+            if (invalid_bch) for (const int bit : {39, 48, 57}) damaged[std::size_t(bit)] ^= 1;
+            const auto one = cospas::BchDecoder(7, 0x89, 3).decode(std::span(damaged).subspan(24, 82));
+            require(invalid_bch ? !one.valid : one.valid && one.corrected_errors == 1,
+                    "Late BCH rejection fixture does not have the intended correction status");
+            cospas::DecoderSettings settings;
+            settings.fgb_max_errors = invalid_bch ? 3 : 0;
+            settings.show_fgb_bch_failures = true;
+            const auto received = receive(signal(false, .15f, -16000, rate, .34, damaged),
+                                          5, 406050000, 1600, rate, settings);
+            const double duration = received.target_end - received.target_start;
+            require(received.frames.empty() && received.target_start >= 0 && duration > .56 && duration < .66,
+                    "Late recovery must reject failed/excessive BCH-1 at the first available block");
+        }
+        {
+            const auto received = receive(signal(false, .15f, -16000, rate, .48), 5, 406050000, 1600);
+            require(received.frames.empty() && received.target_start >= 0 && received.target_end > 0 &&
+                    received.target_end - received.target_start < .56,
+                    "A header too late to complete within 800 ms extended a candidate");
+            cospas::DecoderSettings settings;
+            settings.fgb_runtime_ms = 100;
+            const auto stopped = receive(signal(false, .15f, -16000, rate, .34),
+                                         5, 406050000, 1600, rate, settings);
+            require(stopped.frames.empty() && stopped.target_start >= 0 && stopped.target_end > 0 &&
+                    stopped.target_end - stopped.target_start < .11,
+                    "Late-header recovery overrode a short user-configured RunTime");
         }
         std::cout << "FGB broadband protection and weak/off-grid frame acquisition verified\n";
         return 0;

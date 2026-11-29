@@ -576,7 +576,7 @@ test("Transport stop drains native process and permits a new player session", { 
   }
 });
 
-test("Player profiles decode all nine captures through the real-time GUI transport", { timeout: 240000 }, async t => {
+test("Player profiles decode all validated captures through the real-time GUI transport", { timeout: 240000 }, async t => {
   const settings = await defaults();
   const originalSettings = { ...settings };
   const profiles = playbackProfilesSchema.parse(JSON.parse(
@@ -613,6 +613,18 @@ test("Player profiles decode all nine captures through the real-time GUI transpo
       `${frame.generation}:${frame.mode}:${frame.correctedHex}`))].sort();
     assert.deepEqual(distinct(frames), distinct(baseline.result.frames), sample);
     assert.ok(frames.every(frame => frame.bch[0].valid));
+    if (sample === "real-fgb.wav") {
+      assert.equal(frames.length, 1);
+      const frame = frames[0];
+      assert.equal(frame.rawHex, "FFFE2F8E3E04844E7FDFFE32627783E0F66C");
+      assert.equal(frame.correctedHex, frame.rawHex);
+      assert.equal(frame.headerErrors, 0);
+      assert.deepEqual(frame.bch, [{ valid: true, correctedErrors: 0 }, { valid: true, correctedErrors: 0 }]);
+      assert.ok(frame.traces && frame.fgbBitStartSample !== undefined);
+      assert.equal(frame.traces.phase.stride, 1);
+      assert.ok(frame.fgbBitStartSample + 144 * 18 <= frame.traces.phase.values.length);
+      assert.ok(frame.traces.phase.values.length <= 4400);
+    }
   });
   assert.deepEqual(settings, originalSettings, "Profiles must not modify radio defaults");
 });

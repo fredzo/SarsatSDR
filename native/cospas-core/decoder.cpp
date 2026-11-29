@@ -195,6 +195,13 @@ public:
     float level_dbfs() const { return level_dbfs_; }
     float above_noise_db() const { return above_noise_db_; }
     bool broadband() const { return broadband_; }
+    void observe(const FgbCandidates& candidates) {
+        if (strong_) return;
+        // Temporal-rise ranking can select a bin on the carrier's main-lobe flank.
+        const int center = int(std::lround(frequency_ / FgbCandidates::bin_hz)) + 1023;
+        for (int bin = center - 4; bin <= center + 4; ++bin)
+            strong_ = strong_ || candidates.strong(bin);
+    }
     void reset() {
         runtime_ms_ = -201;
         first_.reset();
@@ -203,6 +210,11 @@ public:
     }
     void start(double frequency, std::uint64_t sample, float level_dbfs, float above_noise_db, bool broadband) {
         broadband_ = broadband;
+        strong_ = false;
+        late_ = false;
+        late_bch_checked_ = false;
+        late_frame_bits_ = 144;
+        discarded_ = 0;
         frequency_ = frequency;
         level_dbfs_ = level_dbfs;
         above_noise_db_ = above_noise_db;
@@ -240,11 +252,33 @@ public:
             phase_ += frequency_error_;
             ++count_;
         }
-        if (count_ < 3900) return {};
+        if (!late_) {
+            if (count_ < 3900) return {};
+            auto frame = synchronize();
+            if (frame || !strong_ || !recover_late_header()) {
+                runtime_ms_ = -1;
+                return frame;
+            }
+            runtime_ms_ = float(1000.0 * double(late_trial_samples - count_ - discarded_) / 7200);
+        }
+        if (!late_bch_checked_ && count_ >= late_header_offset + 106 * 18) {
+            const auto bits = slice(late_header_offset, 106);
+            const auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
+            if (!one.valid || one.corrected_errors > settings_.fgb_max_errors) {
+                runtime_ms_ = -1;
+                return {};
+            }
+            late_bch_checked_ = true;
+            late_frame_bits_ = one.bits[0] ? 144 : 112;
+        }
+        if (count_ < late_header_offset + late_frame_bits_ * 18) return {};
         runtime_ms_ = -1;
-        return synchronize();
+        return synchronize(late_header_offset);
     }
 private:
+    static constexpr std::size_t late_header_offset = 1152;
+    static constexpr std::size_t late_trial_samples = 800 * 7200 / 1000;
+
     float sync_score(std::size_t offset) const {
         float score = 0;
         for (int bit = 0; bit < 16; ++bit) {
@@ -256,8 +290,8 @@ private:
         }
         return score / 288.0f;
     }
-    Bits slice(std::size_t offset) const {
-        Bits bits(144);
+    Bits slice(std::size_t offset, std::size_t length = 144) const {
+        Bits bits(length);
         for (std::size_t bit = 0; bit < bits.size(); ++bit) {
             float first = 0, second = 0;
             for (int n = 1; n < 8; ++n) first += discriminator_[offset + bit * 18 + std::size_t(n)];
@@ -266,24 +300,49 @@ private:
         }
         return bits;
     }
+    bool recover_late_header() {
+        std::size_t best = 0;
+        float score = 0;
+        for (std::size_t offset = 1200;
+             offset + 24 * 18 <= count_ && offset + 144 * 18 <= late_trial_samples; ++offset) {
+            const auto bits = slice(offset, 24);
+            bool self_test = false;
+            if (header_errors(bits, self_test) != 0 ||
+                (self_test ? !settings_.fgb_self_test : !settings_.fgb_normal))
+                continue;
+            const float value = sync_score(offset);
+            if (value > score) { score = value; best = offset; }
+        }
+        if (best == 0) return false;
+        // Retain the PLL state, but move the late header into the normal trace window.
+        discarded_ = best - late_header_offset;
+        std::move(discriminator_.begin() + static_cast<std::ptrdiff_t>(discarded_),
+                  discriminator_.begin() + static_cast<std::ptrdiff_t>(count_), discriminator_.begin());
+        count_ -= discarded_;
+        late_ = true;
+        return true;
+    }
     static int votes(const Bits& bits) {
         return int(std::count(bits.begin(), bits.begin() + 15, std::uint8_t(1))) + (bits[15] == 0);
     }
     static int header_errors(const Bits& bits, bool& self_test) { return fgb_header_errors(bits, self_test); }
-    std::optional<Frame> synchronize() const {
-        std::size_t best = 800;
+    std::optional<Frame> synchronize(std::optional<std::size_t> header = {}) const {
+        std::size_t best = header.value_or(800);
         float score = 0;
-        for (std::size_t offset = 800; offset < 1200; ++offset) {
-            const float value = sync_score(offset);
-            if (value > score) { score = value; best = offset; }
+        if (!header) {
+            for (std::size_t offset = 800; offset < 1200; ++offset) {
+                const float value = sync_score(offset);
+                if (value > score) { score = value; best = offset; }
+            }
         }
-        Bits bits = slice(best);
+        const auto length = late_ ? late_frame_bits_ : 144;
+        Bits bits = slice(best, length);
         std::size_t bit_start = best;
         bool self_test = false;
         int errors = header_errors(bits, self_test);
         if (errors != 0) {
             for (const int delta : {-18, 18}) {
-                auto alternative = slice(static_cast<std::size_t>(static_cast<int>(best) + delta));
+                auto alternative = slice(static_cast<std::size_t>(static_cast<int>(best) + delta), length);
                 bool alternative_test = false;
                 const int alternative_errors = header_errors(alternative, alternative_test);
                 if (alternative_errors < errors) {
@@ -299,7 +358,7 @@ private:
         diagnostics_.fgb_max_sync_votes = std::max(diagnostics_.fgb_max_sync_votes, count);
         if (diagnostics_.fgb_trial_count < diagnostics_.fgb_trials.size())
             diagnostics_.fgb_trials[diagnostics_.fgb_trial_count++] =
-                {double(start_) / 230400, frequency_, count, int(best)};
+                {double(start_) / 230400, frequency_, count, int(best + discarded_)};
         if (errors > settings_.fgb_header_errors) return {};
         if (self_test ? !settings_.fgb_self_test : !settings_.fgb_normal) return {};
         const auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
@@ -319,7 +378,7 @@ private:
         frame.header_errors = errors;
         frame.fgb_bit_start_sample = static_cast<int>(bit_start);
         frame.bch_count = has_bch2 ? 2 : 1;
-        frame.time_seconds = double(start_) / 230400.0;
+        frame.time_seconds = double(start_) / 230400.0 + double(discarded_) / 7200.0;
         frame.frequency_offset_hz = frequency_;
         frame.raw_bits = bits;
         frame.corrected_bits = std::move(bits);
@@ -336,11 +395,11 @@ private:
     FirDecimator first_, second_, third_;
     float runtime_ms_{-201};
     float level_dbfs_{}, above_noise_db_{};
-    bool broadband_{};
+    bool broadband_{}, strong_{}, late_{}, late_bch_checked_{};
     double frequency_{}, nco_phase_{};
     float phase_{}, frequency_error_{}, frequency_average_{};
     std::uint64_t start_{};
-    std::size_t count_{};
+    std::size_t count_{}, discarded_{}, late_frame_bits_{144};
     std::array<Sample, 1600> mixed_{};
     std::array<Sample, 400> stage1_{};
     std::array<Sample, 100> stage2_{};
@@ -394,8 +453,10 @@ public:
             const FgbCandidates candidates(power, difference, settings);
             std::array<FgbCandidates::Occupied, fgb_channel_count> occupied{};
             std::size_t count = 0;
-            for (const auto& channel : active_channels)
+            for (auto& channel : active_channels) {
+                if (channel.active()) channel.observe(candidates);
                 if (channel.busy()) occupied[count++] = {channel.frequency(), channel.broadband()};
+            }
             const auto initial_count = count;
             const auto pressure_limit = std::size_t(settings.fgb_max_candidates);
             while (count < pressure_limit) {
@@ -415,7 +476,9 @@ public:
                 if (peak >= settings.fgb_over_peak_db) {
                     ++diagnostics.fgb_candidates;
                     channel.start(selected.frequency(), base,
-                                  power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)), peak, selected.broadband);
+                                  power[std::size_t(best)] + 58 - float(20 * std::log10(2048 * .42)),
+                                  peak, selected.broadband);
+                    channel.observe(candidates);
                     occupied[count++] = {selected.frequency(), selected.broadband};
                 }
             }

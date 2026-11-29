@@ -53,7 +53,7 @@ public:
         for (int n = first; n <= last; ++n) {
             wide[n] = elevated[n + 51] - elevated[n - 50] >= 61;
             if (!wide[n]) continue;
-            broadband_[n] = local_peak_db(n) < strong_peak_db;
+            broadband_[n] = !strong(n);
         }
         for (int n = first; n <= last;) {
             if (!wide[n]) { ++n; continue; }
@@ -70,6 +70,8 @@ public:
         }
     }
 
+    bool strong(int bin) const { return local_peak_db(bin) >= strong_peak_db; }
+
     Peak select(std::span<const Occupied> occupied, bool congested, bool strong_only = false) const {
         Peak best;
         float best_score = -100;
@@ -83,7 +85,7 @@ public:
                 continue;
             const auto peak = rise_[n];
             if (!(rise_[n - 40] < peak && rise_[n + 40] < peak)) continue;
-            if (strong_only && (peak < settings_.fgb_over_peak_db || local_peak_db(n) < strong_peak_db)) continue;
+            if (strong_only && (peak < settings_.fgb_over_peak_db || !strong(n))) continue;
             if (congested && broadband_[n]) {
                 const auto trials = std::count_if(occupied.begin(), occupied.end(), [&](const auto& other) {
                     return other.broadband && other.frequency >= (begin_[n] - 1023 - 50) * bin_hz &&

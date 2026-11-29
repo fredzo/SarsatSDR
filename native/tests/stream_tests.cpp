@@ -50,6 +50,8 @@ void compare(std::vector<cospas::Frame> expected, std::vector<cospas::Frame> act
         require(a.raw_bits == b.raw_bits && a.corrected_bits == b.corrected_bits &&
                 a.bch_valid == b.bch_valid && a.corrected_errors == b.corrected_errors,
                 "Streaming changed received bits or BCH");
+        require(a.fgb_bit_start_sample == b.fgb_bit_start_sample,
+                "Streaming changed phase-trace bit alignment");
         require(std::abs(a.time_seconds + origin - b.time_seconds) < 1e-10 &&
                 std::abs(a.frequency_offset_hz - b.frequency_offset_hz) < .001,
                 "Streaming changed frame time or frequency");
@@ -143,49 +145,64 @@ int main(int argc, char** argv) {
         }
         stream.reset(std::numeric_limits<std::uint64_t>::max());
         rejected([&] { stream.push(std::span(signal.samples).first(1), actual); });
-        const auto fgb_signal = cospas::read_wav(std::filesystem::path(argv[1]).parent_path() / "fgb.wav");
-        const auto preroll = std::size_t(fgb_signal.sample_rate_hz) * 2;
-        std::vector<cospas::Sample> padded(preroll);
-        for (std::size_t n = 0; n < preroll; ++n)
-            padded[n] = fgb_signal.samples[n % (fgb_signal.sample_rate_hz / 5)];
-        padded.insert(padded.end(), fgb_signal.samples.begin(), fgb_signal.samples.end());
-        settings = cospas::DecoderSettings{};
-        settings.fgb = true;
-        settings.sgb = false;
-        cospas::DecodeDiagnostics fgb_diagnostics;
-        const auto expected_fgb = cospas::decode(padded, fgb_signal.sample_rate_hz, settings, &fgb_diagnostics);
-        require(!expected_fgb.empty(), "Expected a real FGB frame");
-        alternate_settings = settings;
-        alternate_settings.fgb_alpha = .7f;
-        alternate_settings.fgb_beta = .2f;
-        alternate_settings.fgb_zeta = .03f;
-        alternate_settings.fgb_max_errors = 2;
-        const auto words = [](const std::vector<cospas::Frame>& frames) {
-            std::vector<std::vector<std::uint8_t>> result;
-            for (const auto& frame : frames) result.push_back(frame.corrected_bits);
-            std::sort(result.begin(), result.end());
-            return result;
-        };
-        require(words(cospas::decode(padded, fgb_signal.sample_rate_hz, alternate_settings)) == words(expected_fgb),
-                "Alternate FGB loop gains changed decoded words or emitted a duplicate burst");
-        cospas::StreamDecoder fgb_stream(fgb_signal.sample_rate_hz, settings);
-        actual.clear();
-        feed(fgb_stream, std::span(padded).first(padded.size() / 2), actual);
-        fgb_stream.reset(2 * std::uint64_t(fgb_signal.sample_rate_hz));
-        actual.clear();
-        feed(fgb_stream, padded, actual);
-        fgb_stream.finish(actual);
-        compare(expected_fgb, actual, 2);
-        require(fgb_stream.diagnostics().fgb_candidates == fgb_diagnostics.fgb_candidates &&
-                fgb_stream.diagnostics().fgb_trial_count == fgb_diagnostics.fgb_trial_count,
-                "Reset changed FGB acquisition diagnostics");
-        require(fgb_diagnostics.fgb_trial_count > 0, "FGB reset test needs an acquisition trial");
-        for (std::size_t n = 0; n < fgb_diagnostics.fgb_trial_count; ++n)
-            require(fgb_stream.diagnostics().fgb_trials[n].time_seconds ==
-                    fgb_diagnostics.fgb_trials[n].time_seconds + 2, "FGB trial lost absolute time after reset");
-        settings.fgb_runtime_ms = 100;
-        require(cospas::decode(padded, fgb_signal.sample_rate_hz, settings).empty(),
-                "FGB RunTime must stop trials before enough samples exist to decode a frame");
+        for (const std::string name : {"fgb.wav", "real-fgb.wav"}) {
+            const auto fgb_signal = cospas::read_wav(std::filesystem::path(argv[1]).parent_path() / name);
+            settings = cospas::DecoderSettings{};
+            settings.sgb = false;
+            if (name == "real-fgb.wav") {
+                const auto cold = cospas::decode(fgb_signal.samples, fgb_signal.sample_rate_hz, settings);
+                require(cold.size() == 1 && cold[0].raw_bits == cold[0].corrected_bits &&
+                        cospas::hex(cold[0].raw_bits) == "FFFE2F8E3E04844E7FDFFE32627783E0F66C" &&
+                        cold[0].header_errors == 0 && cold[0].bch_valid[0] && cold[0].bch_valid[1] &&
+                        cold[0].corrected_errors[0] == 0 && cold[0].corrected_errors[1] == 0,
+                        "A coarse early carrier flank prevented real FGB recovery without preroll");
+            }
+            const auto preroll = std::size_t(fgb_signal.sample_rate_hz) * 2;
+            std::vector<cospas::Sample> padded(preroll);
+            for (std::size_t n = 0; n < preroll; ++n)
+                padded[n] = fgb_signal.samples[n % (fgb_signal.sample_rate_hz / 5)];
+            padded.insert(padded.end(), fgb_signal.samples.begin(), fgb_signal.samples.end());
+            cospas::DecodeDiagnostics fgb_diagnostics;
+            const auto expected_fgb = cospas::decode(padded, fgb_signal.sample_rate_hz, settings, &fgb_diagnostics);
+            require(!expected_fgb.empty(), "Expected a real FGB frame");
+            alternate_settings = settings;
+            alternate_settings.fgb_alpha = .7f;
+            alternate_settings.fgb_beta = .2f;
+            alternate_settings.fgb_zeta = .03f;
+            alternate_settings.fgb_max_errors = 2;
+            const auto words = [](const std::vector<cospas::Frame>& frames) {
+                std::vector<std::vector<std::uint8_t>> result;
+                for (const auto& frame : frames) result.push_back(frame.corrected_bits);
+                std::sort(result.begin(), result.end());
+                return result;
+            };
+            require(words(cospas::decode(padded, fgb_signal.sample_rate_hz, alternate_settings)) == words(expected_fgb),
+                    "Alternate FGB loop gains changed decoded words or emitted a duplicate burst");
+            cospas::StreamDecoder fgb_stream(fgb_signal.sample_rate_hz, settings);
+            actual.clear();
+            const auto prefix = name == "real-fgb.wav"
+                ? std::size_t(fgb_signal.sample_rate_hz) * 31 / 10 : padded.size() / 2;
+            feed(fgb_stream, std::span(padded).first(prefix), actual);
+            if (name == "real-fgb.wav")
+                require(std::any_of(fgb_stream.diagnostics().fgb_channels.begin(), fgb_stream.diagnostics().fgb_channels.end(),
+                                    [](const auto& channel) { return channel.active; }),
+                        "Reset test must interrupt an active late-header recovery");
+            fgb_stream.reset(2 * std::uint64_t(fgb_signal.sample_rate_hz));
+            actual.clear();
+            feed(fgb_stream, padded, actual);
+            fgb_stream.finish(actual);
+            compare(expected_fgb, actual, 2);
+            require(fgb_stream.diagnostics().fgb_candidates == fgb_diagnostics.fgb_candidates &&
+                    fgb_stream.diagnostics().fgb_trial_count == fgb_diagnostics.fgb_trial_count,
+                    "Reset changed FGB acquisition diagnostics");
+            require(fgb_diagnostics.fgb_trial_count > 0, "FGB reset test needs an acquisition trial");
+            for (std::size_t n = 0; n < fgb_diagnostics.fgb_trial_count; ++n)
+                require(fgb_stream.diagnostics().fgb_trials[n].time_seconds ==
+                        fgb_diagnostics.fgb_trials[n].time_seconds + 2, "FGB trial lost absolute time after reset");
+            settings.fgb_runtime_ms = 100;
+            require(cospas::decode(padded, fgb_signal.sample_rate_hz, settings).empty(),
+                    "FGB RunTime must stop trials before enough samples exist to decode a frame");
+        }
         std::cout << "Streaming matches batch bits, traces, timing and diagnostics; reset and finalization checked\n";
         return 0;
     } catch (const std::exception& error) {

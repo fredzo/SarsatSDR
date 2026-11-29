@@ -192,7 +192,7 @@ def check_invalid_options(cli):
     for options, message in [
             ([], "requires --frequency-hz"),
             (["--frequency-hz", "406050000"], "requires --gain-index"),
-            (["--frequency-hz", "406100001", "--gain-index", "1"], "requires --frequency-hz"),
+            (["--frequency-hz", "999000001", "--gain-index", "1"], "requires --frequency-hz"),
             (["--frequency-hz", "406050000", "--gain-index", "12"], "requires --gain-index"),
             (valid_probe + ["--seconds", "0"], "duration must be"),
             (valid_probe + ["--seconds", "31"], "duration must be"),

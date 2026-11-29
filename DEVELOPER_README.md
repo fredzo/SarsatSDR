@@ -82,7 +82,7 @@ from the command line without a graphical interface.
   All settings (decoders, USB, display, player, and reception) are stored
   on the device and restored on the next launch, except for the USB device selection:
   the connected device is selected at startup.
-- Real-time playback of the nine bundled captures; opening user WAV files
+- Real-time playback of the nine validated bundled captures; opening user WAV files
   on Android. Stereo I/Q PCM in 8-bit, 16-bit, and 32-bit floating-point formats.
 
 ## 🗂️ Project layout
@@ -618,6 +618,18 @@ FGB capacity rejections require a missed eligible candidate at least 15 dB above
 the mean local spectral power at offsets +/-9..24 FFT bins (excluding the main
 lobe), in addition to the normal temporal-rise threshold. Weak or diffuse
 rejections do not light FGB CLP; candidate admission and SGB CLP are unchanged.
+Normal FGB synchronization still completes at 3900 discriminator samples. If it
+fails, only a candidate observed at least 15 dB above its local spectral floor
+can try one late-header recovery. Peak quality is monitored within +/-4 FFT bins
+of the initial coarse frequency, so an early carrier flank does not mask a later
+resolved peak. The buffered 24-bit header must match exactly
+and its normal/self-test mode must be enabled. A sliding phase buffer retains PLL
+state and absolute preamble timing; engineering traces stay within 4400 values.
+The trial can extend only to finish the payload, with an 800 ms total cap from
+original admission. BCH-1 is checked as soon as available, even when failed
+frames are shown; invalid or over-limit BCH-1 stops the extension immediately.
+Normal header/BCH limits, short user RunTime values, PRE exclusions, candidate
+budgets and SGB processing remain unchanged. See [real-fgb](samples/real-fgb.md).
 FFTW plans require plan creation and batch calls to be serialized.
 
 ## ✅ Validation
@@ -630,10 +642,14 @@ npm run ui:test
 npm run ui:build
 ```
 
-The nine captures are checked in batch, incremental, and worker modes against
+The ten validated captures are checked in batch, incremental, and worker modes against
 documented expectations: protected words, corrections, and the absence of
 additional distinct frames. BCH-2 values documented as invalid are reported;
 expected values are never injected into the engine.
 Additional tests cover the C contract, I/Q format equivalence, NCO continuity,
 RTL registers, PLL, reconnection, USB errors, worker saturation, and shutdown.
-UI tests include all nine real-time playbacks through JSONL.
+UI tests include all ten validated real-time playbacks through JSONL, including
+the exact received/corrected real-fgb word with zero header/BCH corrections.
+Acquisition tests also cover bounded late-header recovery, local spectral masking,
+disabled/damaged headers, short frames, immediate BCH rejection, trace alignment,
+and reset during an active extension.

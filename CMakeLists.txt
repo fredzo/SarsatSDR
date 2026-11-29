@@ -141,7 +141,7 @@ if(BUILD_TESTING)
             --cli "$<TARGET_FILE:cospas-cli>" --devices)
   set_tests_properties(cli-rtl-discovery PROPERTIES LABELS "rtl" TIMEOUT 40)
   foreach(sample IN ITEMS fgb fgb-cnes fgb-cnes-boost sgb sgb-cnes sgb-cnes-boost
-                          sgb-self-test cnes-short-1 cnes-long-1)
+                          sgb-self-test cnes-short-1 cnes-long-1 real-fgb)
     add_test(NAME "sample-${sample}"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
               --cli "$<TARGET_FILE:cospas-cli>"

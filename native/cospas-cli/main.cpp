@@ -359,6 +359,8 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
     if (continuous && !control_stdin) throw std::invalid_argument("--continuous requires --control-stdin");
     if (control_stdin && !events) throw std::invalid_argument("--control-stdin requires --events");
     if (fgb_fm && !events) throw std::invalid_argument("--fgb-fm requires --events");
+    if (decoding && !settings.fgb && !settings.sgb)
+        throw std::invalid_argument("Select only one generation filter");
     if (usb_fd && (*usb_fd < 0 || bus)) throw std::invalid_argument("--usb-fd requires a valid descriptor without --bus");
     auto devices = usb_fd ? std::vector<cospas::RtlUsbDeviceInfo>{{.fd = *usb_fd}} : cospas::enumerate_rtl_usb_devices();
     if (bus) {

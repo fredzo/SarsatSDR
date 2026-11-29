@@ -24,6 +24,11 @@
     "noisePrerollMs": 2000,
     "settings": { "fgb": true, "sgb": false, "fgbOverPeakDb": 15, "fgbAverage": 0.02 }
   },
+  "real-fgb.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 2000,
+    "settings": { "fgb": true, "sgb": false }
+  },
   "sgb-cnes-boost.wav": {
     "removeDc": true,
     "noisePrerollMs": 0,
