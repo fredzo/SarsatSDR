@@ -32,11 +32,14 @@ namespace cospas {
 
 class IqRecorder {
 public:
+    explicit IqRecorder(std::uint32_t max_data_bytes = UINT32_MAX) : max_data_bytes_(max_data_bytes) {}
     ~IqRecorder();
     void configure(std::uint32_t rate, double mixer_hz, std::uint32_t center_hz);
     // Takes ownership of the stream, including when starting fails.
     void start(std::FILE* file);
-    void push(std::span<const std::uint8_t> iq);
+    // Returns true once the size limit has finalized the recording.
+    bool push(std::span<const std::uint8_t> iq);
+    std::uint64_t samples();
     void stop();
     void finish_session();
 private:
@@ -45,6 +48,7 @@ private:
     std::FILE* file_{};
     bool available_{};
     std::uint32_t rate_{}, center_hz_{}, data_bytes_{};
+    const std::uint32_t max_data_bytes_;
     std::complex<double> oscillator_{1, 0}, step_{1, 0};
     std::uint64_t samples_{};
     std::vector<std::uint8_t> header_;

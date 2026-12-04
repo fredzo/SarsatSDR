@@ -111,7 +111,8 @@ export const nativeEventSchema = z.discriminatedUnion("type", [
       .refine(text => text.length % 4 === 0 && (text.length / 4 * 3 -
         (text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0)) % 2 === 0) }),
   z.object({ type: z.literal("metrics"), samples: finite.nonnegative(), diagnostics: diagnosticsSchema,
-    gainIndex: finite.optional(), clippedSamples: finite.optional() }),
+    gainIndex: finite.optional(), clippedSamples: finite.optional(), recordingSamples: finite.nonnegative().optional() }),
+  z.object({ type: z.literal("recordingLimit") }),
   z.object({ type: z.literal("complete"), result: z.object({
     diagnostics: diagnosticsSchema, frames: z.array(frameSchema), dspSamples: finite.nonnegative().optional(),
   }).passthrough() }),

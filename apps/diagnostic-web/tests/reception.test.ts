@@ -23,7 +23,7 @@ import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema } from "../../mobile/src/reception-preferences";
 import { FgbCountdown } from "../../mobile/src/fgb-countdown";
-import { appPreferencesSchema } from "../../mobile/src/app-preferences";
+import { appPreferencesSchema, formatDecoderNumber } from "../../mobile/src/app-preferences";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { settingsSchema } from "@sarsat/shared/protocol";
@@ -33,6 +33,17 @@ const frame = (generation: 1 | 2, beaconType: string, valid = true): Frame => ({
   rawHex: "A".repeat(36), correctedHex: "A".repeat(36),
   bch: generation === 1 ? [{ valid: true, correctedErrors: 0 }, { valid, correctedErrors: valid ? 0 : null }]
     : [{ valid, correctedErrors: valid ? 0 : null }],
+});
+
+test("Decoder numbers hide native float32 tails without changing effective decoder values", () => {
+  for (const [value, display] of [
+    [0.1000000015, "0.1"], [0.009999999776, "0.01"], [0.04500000179, "0.045"],
+    [0.8299999833, "0.83"], [3.809999943, "3.81"], [0.123456789, "0.12345679"], [1e-10, "1e-10"],
+  ] as const) {
+    assert.equal(formatDecoderNumber(value), display);
+    assert.equal(Math.fround(Number(display)), Math.fround(value));
+  }
+  assert.equal(formatDecoderNumber(16777217), "16777217", "Integer settings retain their exact value");
 });
 
 test("Saved app preferences round-trip all receiver, decoder, display and player settings", () => {

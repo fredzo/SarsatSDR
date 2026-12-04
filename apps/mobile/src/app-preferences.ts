@@ -21,6 +21,18 @@
 import { z } from "zod";
 import { settingsSchema } from "@sarsat/shared/protocol";
 
+export function formatDecoderNumber(value: number) {
+  if (!Number.isFinite(value)) throw new RangeError("Invalid decoder number");
+  const nativeValue = Math.fround(value);
+  if (Number.isInteger(value) || !Number.isFinite(nativeValue) || nativeValue === 0) return String(value);
+  // Use the shortest decimal that preserves the decoder's float32 value.
+  for (let digits = 1; digits <= 9; digits++) {
+    const rounded = Number(value.toPrecision(digits));
+    if (Math.fround(rounded) === nativeValue) return String(rounded);
+  }
+  return String(value);
+}
+
 export const appPreferencesSchema = z.object({
   settings: settingsSchema.nullable().default(null),
   center: z.number().finite().min(100).max(999).default(406.05),

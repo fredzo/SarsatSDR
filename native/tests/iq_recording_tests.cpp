@@ -21,6 +21,7 @@
 #include "iq_recording.hpp"
 #include "wav.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -68,6 +69,19 @@ int main(int argc, char** argv) {
         const auto wav = cospas::read_wav(path);
         require(wav.sample_rate_hz == rate && wav.center_hz == center, "WAV rate or center metadata was lost");
         require(wav.samples.size() == count, "WAV sample count changed across input blocks");
+        {
+            cospas::WavReader reader(path);
+            std::vector<cospas::Sample> first(17), rest(count);
+            require(reader.sample_count == count && reader.center_hz == center, "Streaming WAV metadata changed");
+            require(reader.read_samples(first) == 17 && reader.read_samples(rest) == count - 17 &&
+                    reader.read_samples(rest) == 0, "Streaming WAV read did not respect blocks and EOF");
+            require(std::equal(first.begin(), first.end(), wav.samples.begin()) &&
+                    std::equal(rest.begin(), rest.begin() + count - 17, wav.samples.begin() + 17),
+                    "Streaming WAV changed I/Q conversion across reads");
+            reader.rewind();
+            require(reader.read_samples(first) == 17 && first.front() == wav.samples.front(),
+                    "WAV rewind did not restore the first sample");
+        }
         for (std::size_t n = 0; n < count; ++n) {
             const auto expected = std::polar(.4, 2 * std::numbers::pi * 125 * double(n) / rate);
             require(std::abs(std::complex<double>(wav.samples[n]) - expected) < .006,
@@ -95,6 +109,20 @@ int main(int argc, char** argv) {
         recorder.stop();
         require(cospas::read_wav(path).samples.empty(), "Empty recording is not a valid WAV");
         recorder.finish_session();
+        cospas::IqRecorder limited(12);
+        limited.configure(rate, 0, center);
+        limited.start(open());
+        require(!limited.push(extrema), "Recording stopped before the byte limit");
+        require(limited.push(extrema), "Recording did not stop at the last complete I/Q sample");
+        require(limited.samples() == 3, "Size limit lost the recorded sample timestamp");
+        require(!limited.push(extrema), "Completed recording accepted more samples");
+        limited.stop();
+        require(cospas::read_wav(path).samples.size() == 3, "Size-limited WAV was not finalized");
+        limited.start(open());
+        require(!limited.push(extrema), "Reaching the limit disabled the still-running acquisition");
+        limited.stop();
+        require(cospas::read_wav(path).samples.size() == 2, "A new recording could not start after the limit");
+        limited.finish_session();
         std::filesystem::remove(path);
         std::cout << "I/Q WAV recording, tuner correction, restart and finalization passed\n";
         return 0;

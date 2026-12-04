@@ -25,3 +25,17 @@ export function playbackProgress(samples: number, sampleRateHz: number, prerollM
     elapsedSeconds: Math.max(0, (processedMs - prerollMs) / 1000),
   };
 }
+
+export function sourceTimestamp(seconds: number, format: "full" | "minutes" = "full") {
+  if (!Number.isFinite(seconds)) throw new RangeError("Invalid source timestamp");
+  const sign = seconds < 0 ? "-" : "";
+  seconds = Math.abs(seconds);
+  if (format === "minutes") {
+    const wholeSeconds = Math.floor(seconds);
+    return `${sign}${String(Math.floor(wholeSeconds / 60)).padStart(2, "0")}:${String(wholeSeconds % 60).padStart(2, "0")}`;
+  }
+  const ms = Math.round(seconds * 1000);
+  return `${sign}${String(Math.floor(ms / 3600000)).padStart(2, "0")}:` +
+    `${String(Math.floor(ms / 60000) % 60).padStart(2, "0")}:` +
+    `${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
+}

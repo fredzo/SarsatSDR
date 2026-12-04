@@ -475,7 +475,8 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
             filled += count;
             offset += count;
             if (filled == block.size()) {
-                if (decoding) cospas::iq_recorder().push(block);
+                if (decoding && cospas::iq_recorder().push(block) && events)
+                    std::cout << "{\"type\":\"recordingLimit\"}\n" << std::flush;
                 const auto observation = frontend.process_cu8(block);
                 clipped_samples += observation.clipped_samples;
                 if (observation.gain_changed) ++gain_changes;
@@ -505,6 +506,7 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
                         cs_worker_stats progress{};
                         check(cs_worker_get_stats(worker.get(), &progress, sizeof(progress), &error), error);
                         std::cout << "{\"type\":\"metrics\",\"samples\":" << progress.processed_blocks * cospas::rtl_block_samples
+                                  << ",\"recordingSamples\":" << cospas::iq_recorder().samples()
                                   << ",\"gainIndex\":" << *frontend.gain_index()
                                   << ",\"clippedSamples\":" << clipped_samples << ",\"diagnostics\":";
                         write_diagnostics(diagnostics);
@@ -522,7 +524,8 @@ int probe_rtl(int argc, char** argv, bool decoding = false) {
     if (blocks == 0) throw std::runtime_error(label + " received no complete 6400-sample I/Q block");
     if (bytes & 1) throw std::runtime_error(label + " ended with an incomplete I/Q pair");
     if (worker) {
-        if (filled) cospas::iq_recorder().push(std::span(block).first(filled));
+        if (filled && cospas::iq_recorder().push(std::span(block).first(filled)) && events)
+            std::cout << "{\"type\":\"recordingLimit\"}\n" << std::flush;
         if (filled) submit(std::span(block).first(filled));
         check(cs_worker_finish(worker.get(), &error), error);
         while (!finished)
@@ -606,7 +609,8 @@ int cospas_cli_run(int argc, char** argv) {
             cs_config s{};
             cs_error error{};
             check(cs_config_init(&s, sizeof(s), &error), error);
-            std::cout << "{\"fgb\":" << (s.fgb ? "true" : "false") << ",\"sgb\":" << (s.sgb ? "true" : "false")
+            std::cout << std::defaultfloat << std::setprecision(std::numeric_limits<float>::digits10)
+                      << "{\"fgb\":" << (s.fgb ? "true" : "false") << ",\"sgb\":" << (s.sgb ? "true" : "false")
                       << ",\"normalPrn\":" << (s.normal_prn ? "true" : "false")
                       << ",\"testPrn\":" << (s.test_prn ? "true" : "false")
                       << ",\"fgbNormal\":" << (s.fgb_normal ? "true" : "false")
@@ -695,40 +699,68 @@ int cospas_cli_run(int argc, char** argv) {
         if (fgb_fm && !events) throw std::invalid_argument("--fgb-fm requires --events");
         if (events && worker_queue) throw std::invalid_argument("--events uses the incremental decoder directly");
         const auto started = std::chrono::steady_clock::now();
-        auto signal = cospas::read_wav(input);
+        cospas::WavReader signal(input);
         if (fgb_fm && signal.sample_rate_hz < cospas::cli::FgbFm::audio_rate * 4)
             throw std::invalid_argument("--fgb-fm requires a WAV sample rate of at least 48 kHz");
         cospas::cli::FgbFm fm(signal.sample_rate_hz);
-        const auto original_samples = signal.samples.size();
+        const auto original_samples = std::size_t(signal.sample_count);
         const auto wav_center_hz = signal.center_hz.value_or(406050000);
         settings.center_frequency_hz = signal.center_hz.value_or(0);
         std::complex<double> dc_offset{};
+        std::vector<cospas::Sample> scratch(65536);
         if (remove_dc) {
-            if (signal.samples.empty()) throw std::invalid_argument("DC removal requires non-empty WAV input");
-            for (const auto sample : signal.samples)
-                dc_offset += std::complex<double>(sample.real(), sample.imag());
-            dc_offset /= double(signal.samples.size());
-            for (auto& sample : signal.samples) {
+            if (!original_samples) throw std::invalid_argument("DC removal requires non-empty WAV input");
+            while (const auto count = signal.read_samples(scratch)) {
+                if (control_stdin && cospas::cli::stop_requested()) {
+                    cs_diagnostics cancelled{};
+                    std::cout << "{\"type\":\"complete\",\"result\":{\"cancelled\":true,\"dspSamples\":0,"
+                                 "\"frames\":[],\"diagnostics\":";
+                    write_diagnostics(cancelled);
+                    std::cout << "}}\n" << std::flush;
+                    return 2;
+                }
+                for (const auto sample : std::span(scratch).first(count))
+                    dc_offset += std::complex<double>(sample.real(), sample.imag());
+            }
+            dc_offset /= double(original_samples);
+            signal.rewind();
+        }
+        const auto center = [&](std::span<cospas::Sample> samples) {
+            if (!remove_dc) return;
+            for (auto& sample : samples) {
                 const auto centered = std::complex<double>(sample.real(), sample.imag()) - dc_offset;
                 if (std::abs(centered.real()) > std::numeric_limits<float>::max() ||
                     std::abs(centered.imag()) > std::numeric_limits<float>::max())
                     throw std::invalid_argument("DC removal exceeds supported I/Q range");
                 sample = {float(centered.real()), float(centered.imag())};
             }
-        }
-        if (noise_preroll_ms) {
+        };
+        std::vector<cospas::Sample> prefix_samples;
+        const auto preroll_samples = std::size_t(signal.sample_rate_hz) * std::size_t(noise_preroll_ms) / 1000;
+        if (preroll_samples) {
             const auto prefix = std::size_t(signal.sample_rate_hz) / 5;
-            if (signal.samples.size() < prefix) throw std::invalid_argument("Noise preroll requires at least 200 ms of input");
-            const auto count = std::size_t(signal.sample_rate_hz) * std::size_t(noise_preroll_ms) / 1000;
-            std::vector<cospas::Sample> padded(original_samples + count);
-            for (std::size_t n = 0; n < count; ++n) padded[n] = signal.samples[n % prefix];
-            std::copy(signal.samples.begin(), signal.samples.end(), padded.begin() + static_cast<std::ptrdiff_t>(count));
-            signal.samples = std::move(padded);
+            if (original_samples < prefix) throw std::invalid_argument("Noise preroll requires at least 200 ms of input");
+            prefix_samples.resize(prefix);
+            signal.read_samples(prefix_samples);
+            center(prefix_samples);
+            signal.rewind();
         }
+        const auto total_samples = original_samples + preroll_samples;
+        std::size_t processed_samples = 0;
+        std::size_t preroll_position = 0;
+        const auto read_block = [&](std::span<cospas::Sample> output) {
+            std::size_t filled = 0;
+            while (preroll_position < preroll_samples && filled < output.size())
+                output[filled++] = prefix_samples[preroll_position++ % prefix_samples.size()];
+            const auto count = signal.read_samples(output.subspan(filled));
+            center(output.subspan(filled, count));
+            return filled + count;
+        };
         cs_diagnostics diagnostics{};
         std::vector<cs_frame> frames;
         std::unique_ptr<cospas::cli::Spectrum> spectrum;
         const bool fine_audio_blocks = events && fgb_fm && settings.fgb && !block_samples;
+        if (!block_samples && !events && original_samples > 32 * 1024 * 1024) block_samples = 65536;
         if (events) {
             if (!block_samples) block_samples = signal.sample_rate_hz / (fine_audio_blocks ? 40 : 10);
             spectrum = std::make_unique<cospas::cli::Spectrum>(signal.sample_rate_hz, wav_center_hz,
@@ -748,6 +780,7 @@ int cospas_cli_run(int argc, char** argv) {
         };
         cs_result* decoded = nullptr;
         if (worker_queue) {
+            std::vector<cospas::Sample> block(block_samples);
             cs_worker* created = nullptr;
             check(cs_worker_create(&settings, signal.sample_rate_hz, block_samples, worker_queue,
                                    worker_queue, &created, &error), error);
@@ -772,13 +805,14 @@ int cospas_cli_run(int argc, char** argv) {
                 while (!finished)
                     if (!poll()) check(cs_worker_wait_ready(worker.get(), &error), error);
             };
-            for (std::size_t position = 0; position < signal.samples.size();) {
-                const auto count = std::min(block_samples, signal.samples.size() - position);
-                const auto code = cs_worker_submit(worker.get(), position, CS_IQ_CF32,
-                    signal.samples.data() + position, count * sizeof(cospas::Sample), &error);
-                if (code == CS_QUEUE_FULL) {
+            for (std::size_t position = 0; position < total_samples;) {
+                const auto count = read_block(block);
+                auto code = cs_worker_submit(worker.get(), position, CS_IQ_CF32,
+                    block.data(), count * sizeof(cospas::Sample), &error);
+                while (code == CS_QUEUE_FULL) {
                     if (!poll()) check(cs_worker_wait_ready(worker.get(), &error), error);
-                    continue;
+                    code = cs_worker_submit(worker.get(), position, CS_IQ_CF32,
+                        block.data(), count * sizeof(cospas::Sample), &error);
                 }
                 if (code == CS_INVALID_STATE) {
                     drain();
@@ -786,6 +820,7 @@ int cospas_cli_run(int argc, char** argv) {
                 }
                 check(code, error);
                 position += count;
+                processed_samples = position;
                 while (poll()) {}
             }
             const auto code = cs_worker_finish(worker.get(), &error);
@@ -793,14 +828,15 @@ int cospas_cli_run(int argc, char** argv) {
             else check(code, error);
             drain();
         } else if (block_samples) {
+            std::vector<cospas::Sample> block(block_samples);
             cs_stream* created = nullptr;
             check(cs_stream_create(&settings, signal.sample_rate_hz, block_samples, &created, &error), error);
             const std::unique_ptr<cs_stream, decltype(&cs_stream_destroy)> stream(created, cs_stream_destroy);
             const auto play_started = std::chrono::steady_clock::now();
-            for (std::size_t position = 0; position < signal.samples.size();) {
+            for (std::size_t position = 0; position < total_samples;) {
                 if (control_stdin && cospas::cli::stop_requested()) break;
-                const auto count = std::min(block_samples, signal.samples.size() - position);
-                check(cs_stream_push(stream.get(), position, CS_IQ_CF32, signal.samples.data() + position,
+                const auto count = read_block(block);
+                check(cs_stream_push(stream.get(), position, CS_IQ_CF32, block.data(),
                                      count * sizeof(cospas::Sample), &decoded, &error), error);
                 if (fgb_fm && settings.fgb) {
                     cs_acquisition acquisition{};
@@ -809,12 +845,12 @@ int cospas_cli_run(int argc, char** argv) {
                     const auto preroll = std::size_t(signal.sample_rate_hz) * std::size_t(noise_preroll_ms) / 1000;
                     const auto audio_start = std::max(position, preroll);
                     if (audio_start < position + count)
-                        fm.push(std::span(signal.samples).subspan(audio_start, position + count - audio_start));
+                        fm.push(std::span(block).subspan(audio_start - position, position + count - audio_start));
                 }
                 const bool tick = !fine_audio_blocks || (position / block_samples + 1) % 4 == 0;
                 collect(decoded, tick);
                 if (spectrum) {
-                    spectrum->push(std::span(signal.samples).subspan(position, count));
+                    spectrum->push(std::span(block).first(count));
                     if (tick) {
                         std::cout << "{\"type\":\"metrics\",\"samples\":" << position + count << ",\"diagnostics\":";
                         write_diagnostics(diagnostics);
@@ -822,6 +858,7 @@ int cospas_cli_run(int argc, char** argv) {
                     }
                 }
                 position += count;
+                processed_samples = position;
                 if (realtime)
                     std::this_thread::sleep_until(play_started + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(double(position) / signal.sample_rate_hz)));
@@ -830,9 +867,12 @@ int cospas_cli_run(int argc, char** argv) {
             check(cs_stream_finish(stream.get(), &decoded, &error), error);
             collect(decoded);
         } else {
-            check(cs_decode_iq(&settings, CS_IQ_CF32, signal.sample_rate_hz, signal.samples.data(),
-                              signal.samples.size() * sizeof(cospas::Sample), &decoded, &error), error);
+            std::vector<cospas::Sample> samples(total_samples);
+            read_block(samples);
+            check(cs_decode_iq(&settings, CS_IQ_CF32, signal.sample_rate_hz, samples.data(),
+                              samples.size() * sizeof(cospas::Sample), &decoded, &error), error);
             collect(decoded);
+            processed_samples = total_samples;
         }
         std::stable_sort(frames.begin(), frames.end(), [](const auto& a, const auto& b) {
             return a.time_seconds < b.time_seconds;
@@ -849,6 +889,7 @@ int cospas_cli_run(int argc, char** argv) {
                   << "\",\"sampleRateHz\":" << signal.sample_rate_hz
                   << ",\"durationSeconds\":" << double(original_samples) / signal.sample_rate_hz
                   << ",\"noisePrerollMs\":" << noise_preroll_ms
+                  << ",\"dspSamples\":" << processed_samples
                   << ",\"dcRemovalApplied\":" << (remove_dc ? "true" : "false")
                   << ",\"processingSeconds\":" << elapsed << ",\"frames\":[";
         bool first = true;

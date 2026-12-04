@@ -39,6 +39,36 @@ async function defaults() {
   return settingsSchema.parse(JSON.parse(result.stdout));
 }
 
+test("Recording limit keeps reception running, and cancelling WAV preparation closes cleanly", async () => {
+  const settings = await defaults();
+  const events: ServerEvent[] = [];
+  let engine!: EngineHandlers;
+  const core = new SessionCore((_args, handlers) => {
+    engine = handlers;
+    return { stop() {}, kill() {} };
+  }, () => ["sgb.wav"], sample => sample, event => events.push(event));
+  const diagnostics = { fgbMaxPeakDb: 0, fgbCandidates: 0, fgbMaxSyncVotes: 0,
+    sgbMaxDetectionLevel: 0, sgbCandidates: 0, sgbQualityRejections: 0, sgbBchRejections: 0 };
+  const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
+    gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings });
+  core.start(command);
+  engine.line(JSON.stringify({ type: "session", source: "rtl", sampleRateHz: 921600,
+    centerHz: 406050000, durationSeconds: null }));
+  engine.line(JSON.stringify({ type: "recordingLimit" }));
+  engine.line(JSON.stringify({ type: "metrics", samples: 20, recordingSamples: 3, diagnostics }));
+  assert.equal(core.status, "running");
+  assert.ok(events.some(event => event.type === "recordingLimit"));
+  assert.ok(events.some(event => event.type === "metrics" && event.samples === 20 && event.recordingSamples === 3));
+  engine.line(JSON.stringify({ type: "complete", result: { diagnostics, frames: [] } }));
+  engine.close(2);
+  core.start({ ...command, source: "sample", sample: "sgb.wav" });
+  core.stop();
+  engine.line(JSON.stringify({ type: "complete", result: { cancelled: true, dspSamples: 0, diagnostics, frames: [] } }));
+  engine.close(2);
+  assert.equal(core.status, "idle");
+  assert.ok(events.every(event => event.type !== "error"));
+});
+
 test("FGB pre-decoder bands cross the transport and exclude candidates before acquisition", async () => {
   const sample = "fgb.wav";
   const profiles = playbackProfilesSchema.parse(JSON.parse(await readFile(resolve(root, "samples", "playback-profiles.json"), "utf8")));

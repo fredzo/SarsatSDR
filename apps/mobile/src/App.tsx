@@ -43,13 +43,13 @@ import type { Transport } from "./transport-types";
 import { AcquisitionSpinner, type CountdownStart } from "./AcquisitionSpinner";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema, type ReceptionPreferences } from "./reception-preferences";
 import { useReceptionPreferences, useStoredPreferences } from "./use-reception-preferences";
-import { appPreferencesSchema } from "./app-preferences";
+import { appPreferencesSchema, formatDecoderNumber } from "./app-preferences";
 import { useReceptionAudio } from "./use-reception-audio";
 import { createFmAudio } from "./fm-audio";
 import { OfficialDecoder } from "./OfficialDecoder";
 import { FrameSessions, formatSessionDate, localSessionDate, sessionExport, type Entry, type FrameSession, type SessionSummary } from "./frame-sessions";
 import { createSessionStorage, saveJson } from "./session-storage";
-import { playbackProgress } from "./playback-progress";
+import { playbackProgress, sourceTimestamp } from "./playback-progress";
 import appConfig from "../app.json";
 
 qrcode.stringToBytes = value => Array.from(
@@ -189,7 +189,44 @@ function Button({ title, onPress, disabled, kind, icon: Icon, backgroundColor, i
     {!iconOnly && <Text style={[s.buttonText, { color }, kind === "primary" && { fontWeight: "600" }]}>{title}</Text>}
   </Pressable>;
 }
-function CaptureProgress({ elapsed, duration, recording }: { elapsed: number; duration: number; recording: boolean }) {
+function PlayerTimestamp({ seconds, recording, prerollMs }: { seconds: number; recording: boolean; prerollMs: number }) {
+  const preroll = prerollMs > 0;
+  if (preroll) seconds = -prerollMs / 1000;
+  const time = sourceTimestamp(seconds);
+  const digits = [
+    ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+    ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    ["11111", "10000", "10000", "11110", "00001", "00001", "11110"],
+    ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
+    ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+    ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+  ];
+  let x = time.startsWith("-") ? 0 : 18;
+  const glyphs = Array.from(time, (char, n) => {
+    const position = x;
+    x += char === ":" || char === "." ? 6 : 18;
+    const rows = char === ":" ? ["0", "0", "1", "0", "1", "0", "0"]
+      : char === "." ? ["0", "0", "0", "0", "0", "0", "1"]
+      : char === "-" ? ["00000", "00000", "00000", "11111", "00000", "00000", "00000"] : digits[Number(char)];
+    const dots = rows.map((row, y) => Array.from(row, (pixel, column) =>
+      pixel === "1" ? `M${column * 3} ${y * 3}h2v2h-2Z` : "").join("")).join("");
+    return <G key={n} x={position}>
+      <Path d={dots} fill={preroll ? "#ffdd66" : "#3fe6e6"} />
+    </G>;
+  });
+  return <View style={{ padding: 4, backgroundColor: "#001010", borderWidth: 1, borderColor: "#003333", borderRadius: 5 }}
+    accessible accessibilityLabel={`${preroll ? "Preroll" : recording ? "Recording" : "Playback"} timestamp ${time}`}>
+    <Svg width="100%" height={28} viewBox={`0 0 ${x} 21`}>{glyphs}</Svg>
+  </View>;
+}
+
+function CaptureProgress({ elapsed, current, duration, recording }: {
+  elapsed: number; current: number; duration: number | null; recording: boolean;
+}) {
   const movement = useRef(new Animated.Value(0)).current;
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -200,12 +237,21 @@ function CaptureProgress({ elapsed, duration, recording }: { elapsed: number; du
     animation.start();
     return () => { animation.stop(); movement.setValue(0); };
   }, [recording, width, movement]);
-  return <View accessibilityLabel={recording ? "I/Q recording in progress" : "Capture progress"} accessibilityRole="progressbar"
-    style={[s.progress, recording && { backgroundColor: "#4a1616" }]} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+  const end = duration ?? 1;
+  return <View style={[s.row, { flexWrap: "nowrap", gap: 8, marginTop: 10 }]}>
+    <Text style={s.progressTime} numberOfLines={1} accessibilityLabel={`Current source time ${sourceTimestamp(current, "minutes")}`}>
+      {sourceTimestamp(current, "minutes")}</Text>
+    <View accessibilityLabel={recording ? "I/Q recording in progress" : "Capture progress"} accessibilityRole="progressbar"
+      style={[s.progress, s.fill, { marginTop: 0 }, recording && { backgroundColor: "#4a1616" }]}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     {recording
       ? <Animated.View style={[s.progressBar, { backgroundColor: "#ff4444", width: width / 4,
           transform: [{ translateX: movement.interpolate({ inputRange: [0, 1], outputRange: [-width / 4, width] }) }] }]} />
-      : <View style={[s.progressBar, { width: `${Math.min(100, Math.min(elapsed, duration) / duration * 100)}%` }]} />}
+      : <View style={[s.progressBar, { width: `${end > 0 ? Math.min(100, Math.min(elapsed, end) / end * 100) : 0}%` }]} />}
+    </View>
+    <Text style={[s.progressTime, { textAlign: "right" }]} numberOfLines={1}
+      accessibilityLabel={duration === null ? "Capture duration unknown" : `End source time ${sourceTimestamp(duration, "minutes")}`}>
+      {duration === null ? "--:--" : sourceTimestamp(duration, "minutes")}</Text>
   </View>;
 }
 function Check({ label, value, onChange, disabled, compact, accessibilityLabel }: { label: ReactNode; value: boolean; onChange: (value: boolean) => void; disabled?: boolean; compact?: boolean; accessibilityLabel?: string }) {
@@ -215,20 +261,21 @@ function Check({ label, value, onChange, disabled, compact, accessibilityLabel }
     {typeof label === "string" ? <Text style={s.small}>{label}</Text> : label}
   </Pressable>;
 }
-function NumberField({ label, value, onChange, disabled, style, big, onFocus, min, max }: { label: string; value: number | string | undefined;
+function NumberField({ label, value, onChange, disabled, style, big, onFocus, min, max, formatValue = String }: { label: string; value: number | string | undefined;
   onChange: (value: number) => void; disabled?: boolean; style?: StyleProp<ViewStyle>; big?: boolean; onFocus?: () => void;
-  min?: number; max?: number }) {
-  const [text, setText] = useState(value === undefined ? "" : String(value));
-  useEffect(() => { if (Number(text) !== Number(value)) setText(value === undefined ? "" : String(value)); }, [value]);
+  min?: number; max?: number; formatValue?: (value: number) => string }) {
+  const display = value === undefined ? "" : typeof value === "number" ? formatValue(value) : value;
+  const [text, setText] = useState(display);
+  useEffect(() => { if (Number(text) !== Number(value)) setText(display); }, [value, formatValue]);
   return <View style={[s.field, style]}><Text style={s.label}>{label}</Text>
     <TextInput accessibilityLabel={label} editable={!disabled} keyboardType="numeric" value={text} onFocus={onFocus}
       style={[s.input, big && s.bigInput, disabled && { opacity: .5 }]}
-      onBlur={() => setText(value === undefined ? "" : String(value))}
+      onBlur={() => setText(display)}
       onChangeText={next => {
         const n = Number(next.replace(",", "."));
         if (next === "" || !Number.isFinite(n)) { setText(next); return; }
         const bounded = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n));
-        setText(bounded === n ? next : String(bounded));
+        setText(bounded === n ? next : formatValue(bounded));
         onChange(bounded);
       }} /></View>;
 }
@@ -908,7 +955,8 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [capacityClipped]);
   const previousFgbCandidates = useRef(0);
-  const [metrics, setMetrics] = useState<{ samples: number; diagnostics: Diagnostics; gainIndex?: number; clippedSamples?: number } | null>(null);
+  const [metrics, setMetrics] = useState<{ samples: number; diagnostics: Diagnostics; gainIndex?: number; clippedSamples?: number;
+    recordingSamples?: number } | null>(null);
   const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number } | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [receiverHeight, setReceiverHeight] = useState(0);
@@ -956,6 +1004,7 @@ export default function App() {
         }
         else if (message.type === "recording") {
           setRecordingFile(message.file);
+          if (message.file) setMetrics(previous => previous ? { ...previous, recordingSamples: 0 } : previous);
           if (message.saved) setLastRecording(message.saved);
         }
         else if (message.type === "session") {
@@ -1125,11 +1174,11 @@ export default function App() {
   const activeFrame = visibleEntries.find(entry => entry.id === selected) ?? visibleEntries.at(-1);
   const progress = session ? playbackProgress(metrics?.samples ?? 0, session.sampleRateHz, session.noisePrerollMs ?? 0) : null;
   const elapsed = progress?.elapsedSeconds ?? 0;
+  const playerSeconds = session?.source === "rtl" ? (metrics?.recordingSamples ?? 0) / session.sampleRateHz : elapsed;
   const playbackActive = busy && session?.source === "sample";
   const prerollRemaining = playbackActive ? progress?.remainingMs ?? 0 : null;
   const d = metrics?.diagnostics;
   const decoderLocked = busy || !displayedSettings || (tab === "Player" && useSampleProfile);
-  const duration = session?.durationSeconds ?? 1;
   const receiving = connected && status === "running";
   const rtlAcquisition = busy && session?.source === "rtl";
   const activeIndex = activeFrame ? visibleEntries.findIndex(entry => entry.id === activeFrame.id) : -1;
@@ -1303,6 +1352,8 @@ export default function App() {
               <View style={s.fill}><Button icon={Square} title="STOP" disabled={!busy || recordingPending}
                 onPress={() => { if (recordingFile) void changeRecording(false); else stop(); }} /></View>
             </View>
+          <PlayerTimestamp seconds={playerSeconds}
+            recording={!!recordingFile} prerollMs={prerollRemaining ?? 0} />
           {rtlAcquisition ? <Text style={[s.p, recordingFile && { color: "#ff8484" }]}>
             {recordingFile ? `RECORDING\n${recordingFile}\nSTOP saves the WAV without stopping reception.`
               : lastRecording ? `Saved: ${lastRecording}` : "Stereo I/Q WAV · PCM 16-bit\nDownload/SarsatSDR"}
@@ -1310,9 +1361,9 @@ export default function App() {
             </Text>
           : useSampleProfile ? playback ? <Text style={[s.p, { fontSize: 10, lineHeight: 14, marginTop: 4 }]}>
             Active profile: {playback.settings.fgb ? "FGB" : ""}{playback.settings.fgb && playback.settings.sgb ? " + " : ""}{playback.settings.sgb ? "SGB" : ""}
-            {playback.settings.fgb && `\nOverPeak ${playback.settings.fgbOverPeakDb} dB · Avg ${playback.settings.fgbAverage}` +
+            {playback.settings.fgb && `\nOverPeak ${formatDecoderNumber(playback.settings.fgbOverPeakDb)} dB · Avg ${formatDecoderNumber(playback.settings.fgbAverage)}` +
               `\nRunTime ${playback.settings.fgbRuntimeMs} ms · Candidates ${playback.settings.fgbMaxCandidates}` +
-              `\nPLL Alpha ${playback.settings.fgbAlpha} · Beta ${playback.settings.fgbBeta} · Zeta ${playback.settings.fgbZeta}` +
+              `\nPLL Alpha ${formatDecoderNumber(playback.settings.fgbAlpha)} · Beta ${formatDecoderNumber(playback.settings.fgbBeta)} · Zeta ${formatDecoderNumber(playback.settings.fgbZeta)}` +
               `\nMax corrections: BCH-1 ${playback.settings.fgbMaxErrors} · BCH-2 ${playback.settings.fgbBch2MaxErrors} · Header ${playback.settings.fgbHeaderErrors}`}
             </Text>
             : info ? <Text style={[s.p, { color: "#ff8484" }]}>No validated profile. Select manual mode.</Text>
@@ -1321,7 +1372,7 @@ export default function App() {
           </ScrollView>
         </View>
       </View>
-      <CaptureProgress elapsed={elapsed} duration={duration} recording={!!recordingFile} />
+      <CaptureProgress elapsed={elapsed} current={playerSeconds} duration={session?.durationSeconds ?? null} recording={!!recordingFile} />
     </KeyboardAvoidingView>}
     {(tab === "Receiver" || tab === "Signal" || tab === "Settings") &&
     <KeyboardAvoidingView style={s.fill} enabled={tab === "Settings"} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -1493,7 +1544,7 @@ export default function App() {
             <View style={s.settingsGrid}>
               {[0, 3, 6, 9].map(offset => <View key={offset} style={[s.row, { width: "100%", gap: 20 }]}>
                 {numericSettings.slice(offset, Math.min(offset + 3, 10)).map(field => <NumberField key={field.key} style={s.setting} label={field.label} disabled={busy || !settings}
-                  onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max}
+                  onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max} formatValue={formatDecoderNumber}
                   value={settings?.[field.key]} onChange={value => change(field.key, value)} />)}
               </View>)}
             </View>
@@ -1501,7 +1552,7 @@ export default function App() {
           <View style={s.fieldset}><Text style={s.legend}>SGB</Text>
           <View style={s.settingsGrid}>
             {numericSettings.filter(field => !field.key.startsWith("fgb")).map(field => <NumberField key={field.key} style={s.setting} label={field.label} disabled={busy || !settings}
-              onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max}
+              onFocus={revealFocusedInput} min={field.min ?? 0} max={field.max} formatValue={formatDecoderNumber}
               value={settings?.[field.key]} onChange={value => change(field.key, value)} />)}
             <Select label="PRN alignment" value={String(settings?.prnAlignment ?? 2)} disabled={busy || !settings}
               onChange={value => change("prnAlignment", Number(value))}
@@ -1643,6 +1694,7 @@ const s = StyleSheet.create({
   p: { fontSize: 11, color: "#99baba", lineHeight: 19, marginTop: 8 },
   progress: { height: 7, backgroundColor: "#003333", borderRadius: 3, marginTop: 10, overflow: "hidden" },
   progressBar: { height: 7, backgroundColor: "#00ffff" },
+  progressTime: { fontFamily: mono, fontSize: 11, color: "#3fe6e6", minWidth: 42 },
   empty: { color: "#99baba", textAlign: "center", fontSize: 13 },
   emptyStrong: { fontSize: 18, color: "#00ffff" },
   tr: { flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: "#003333" },

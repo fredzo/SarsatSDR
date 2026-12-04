@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { FrameSessions, formatSessionDate, localSessionDate, type SessionStorage } from "../../mobile/src/frame-sessions";
-import { playbackProgress } from "../../mobile/src/playback-progress";
+import { playbackProgress, sourceTimestamp } from "../../mobile/src/playback-progress";
 
 const beforeMidnight = new Date(2026, 10, 25, 23, 59, 59);
 const afterMidnight = new Date(2026, 10, 26, 0, 0, 1);
@@ -47,6 +47,29 @@ function fixture() {
   return { data, errors, storage, create };
 }
 const append = (sessions: FrameSessions, now = beforeMidnight, value = frame) => sessions.append(value, "RTL-SDR", 406050000, now);
+
+test("Player source timestamp preserves milliseconds and carries seconds, minutes and hours", () => {
+  assert.equal(sourceTimestamp(playbackProgress(921600 * 65.125, 921600, 2000).elapsedSeconds), "00:01:03.125");
+  assert.equal(sourceTimestamp(3599.9996), "01:00:00.000");
+  assert.equal(sourceTimestamp(27 * 3600 + 2.007), "27:00:02.007");
+  assert.equal(sourceTimestamp(0), "00:00:00.000");
+});
+
+test("Player progress timestamps omit fractions and keep total minutes beyond one hour", () => {
+  assert.equal(sourceTimestamp(0, "minutes"), "00:00");
+  assert.equal(sourceTimestamp(59.9996, "minutes"), "00:59");
+  assert.equal(sourceTimestamp(playbackProgress(921600 * 65.125, 921600, 2000).elapsedSeconds, "minutes"), "01:03");
+  assert.equal(sourceTimestamp(3600 + 2.007, "minutes"), "60:02");
+});
+
+test("Player preroll timestamp counts down negatively and reaches unsigned source time at the boundary", () => {
+  const progress = (seconds: number) => playbackProgress(921600 * seconds, 921600, 2000);
+  assert.equal(sourceTimestamp(-progress(0).remainingMs / 1000), "-00:00:02.000");
+  assert.equal(sourceTimestamp(-progress(.5).remainingMs / 1000), "-00:00:01.500");
+  assert.equal(sourceTimestamp(-progress(1.999).remainingMs / 1000), "-00:00:00.001");
+  assert.equal(sourceTimestamp(-progress(2).remainingMs / 1000), "00:00:00.000");
+  assert.equal(sourceTimestamp(progress(2.25).elapsedSeconds), "00:00:00.250");
+});
 
 test("Daily sessions pin acquisition day across midnight and restore today's frames before a new start", async () => {
   const { create, data } = fixture();

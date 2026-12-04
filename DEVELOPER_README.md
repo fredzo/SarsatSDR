@@ -316,7 +316,8 @@ Sources: RTL-SDR USB OTG device (Android permission and foreground service),
 bundled captures, and WAV files selected with `OPEN WAV`.
 When a compatible device is connected, Android offers **SarsatSDR** as
 an application to open it. Reception is then started with the Start button.
-The captures add about 350 MB to the APK; each WAV is loaded into RAM.
+The captures add about 350 MB to the APK. Player WAV input is read in bounded
+blocks rather than loading the complete capture into RAM.
 The tuner waits 10 ms before each of the two PLL lock checks,
 particularly after disconnecting/reconnecting. Failure to lock remains an error.
 
@@ -511,12 +512,22 @@ STOP first finalizes the WAV without interrupting reception; a second STOP
 stops reception. Stopping the receiver, reconnecting, or changing the frequency
 also finalizes the capture. The tuner offset is compensated, and the center
 stored in the WAV is restored during playback through OPEN WAV.
-RIFF/WAV files are limited to 4 GiB (about 19 minutes); a write
+RIFF/WAV files are limited to 4 GiB (about 19 minutes). At the last complete I/Q
+sample fitting this limit, the recorder finalizes its header and emits a
+`recordingLimit` event. Android publishes the pending MediaStore capture without
+stopping reception; another recording can start in the same acquisition. A write
 error is reported, reception stops, and the incomplete capture is not published.
 Select a capture, then `PLAY`. The validated profile, enabled by
 default, applies DC removal, preroll, and PLL settings from `samples/playback-profiles.json`,
 without changing radio reception settings. Manual mode uses Settings.
 DC removal is never implicit; `dcRemovalApplied` reports it in JSON.
+Android picks external WAVs without a cache copy and keeps their content descriptor
+open for the native session. Incremental input uses `WavReader`; explicit DC removal
+makes a cancellable, bounded-memory first pass. The compact cyan dot-matrix Player timestamp
+shows playback source time excluding preroll, or the recorder's written sample count.
+During preroll it shows negative remaining time in pale yellow.
+Decoder fields and profile summaries use shortest float32-equivalent decimals;
+the native settings command resets stream formatting between embedded sessions.
 Preroll repeats the first 200 milliseconds of the WAV, which may already
 contain a carrier. Reported times exclude this prefix.
 

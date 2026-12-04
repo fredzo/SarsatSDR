@@ -43,8 +43,8 @@ void read(std::ifstream& input, unsigned char* data, std::size_t count) {
 }
 }
 
-WavSignal read_wav(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
+WavReader::WavReader(const std::filesystem::path& path) : input_(path, std::ios::binary) {
+    auto& input = input_;
     if (!input) throw std::runtime_error("Cannot open WAV input");
     const auto file_size = std::filesystem::file_size(path);
     std::array<unsigned char, 40> header{};
@@ -56,7 +56,6 @@ WavSignal read_wav(const std::filesystem::path& path) {
     if (riff_end > file_size || riff_end < 12) throw std::runtime_error("Invalid RIFF size");
     std::uint16_t format = 0, channels = 0, bits = 0, alignment = 0;
     std::uint32_t rate = 0;
-    std::optional<std::uint32_t> center_hz;
     std::uint64_t data_offset = 0, data_size = 0, offset = 12;
     while (offset + 8 <= riff_end) {
         input.seekg(static_cast<std::streamoff>(offset));
@@ -106,26 +105,47 @@ WavSignal read_wav(const std::filesystem::path& path) {
         !((format == 1 && (bits == 8 || bits == 16)) || (format == 3 && bits == 32)) ||
         alignment != 2 * (bits / 8) || data_size % alignment != 0)
         throw std::runtime_error("Unsupported or invalid stereo I/Q WAV format");
-    WavSignal result{rate, {}, center_hz};
-    result.samples.resize(static_cast<std::size_t>(data_size / alignment));
-    input.seekg(static_cast<std::streamoff>(data_offset));
-    std::vector<unsigned char> buffer(65536 - 65536 % alignment);
+    sample_rate_hz = rate;
+    sample_count = data_size / alignment;
+    bits_ = bits;
+    alignment_ = alignment;
+    data_offset_ = data_offset;
+    rewind();
+}
+
+void WavReader::rewind() {
+    input_.clear();
+    input_.seekg(static_cast<std::streamoff>(data_offset_));
+    if (!input_) throw std::runtime_error("Could not seek WAV input");
+    remaining_ = sample_count;
+}
+
+std::size_t WavReader::read_samples(std::span<Sample> output) {
+    std::array<unsigned char, 65536> buffer{};
     std::size_t index = 0;
-    for (std::uint64_t remaining = data_size; remaining;) {
-        const auto size = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffer.size()));
-        read(input, buffer.data(), size);
-        for (std::size_t p = 0; p < size; p += alignment) {
+    const auto count = std::size_t(std::min<std::uint64_t>(remaining_, output.size()));
+    while (index < count) {
+        const auto size = std::min(count - index, buffer.size() / alignment_) * alignment_;
+        read(input_, buffer.data(), size);
+        for (std::size_t p = 0; p < size; p += alignment_) {
             const auto component = [&](std::size_t position) {
-                if (bits == 8) return (float(buffer[position]) - 128.0f) / 128.0f;
-                if (bits == 16) return float(std::bit_cast<std::int16_t>(u16(buffer.data() + position))) / 32768.0f;
+                if (bits_ == 8) return (float(buffer[position]) - 128.0f) / 128.0f;
+                if (bits_ == 16) return float(std::bit_cast<std::int16_t>(u16(buffer.data() + position))) / 32768.0f;
                 return std::bit_cast<float>(u32(buffer.data() + position));
             };
-            const float i = component(p), q = component(p + bits / 8);
+            const float i = component(p), q = component(p + bits_ / 8);
             if (!std::isfinite(i) || !std::isfinite(q)) throw std::runtime_error("Non-finite WAV I/Q sample");
-            result.samples[index++] = {i, q};
+            output[index++] = {i, q};
         }
-        remaining -= size;
     }
+    remaining_ -= index;
+    return index;
+}
+
+WavSignal read_wav(const std::filesystem::path& path) {
+    WavReader reader(path);
+    WavSignal result{reader.sample_rate_hz, std::vector<Sample>(std::size_t(reader.sample_count)), reader.center_hz};
+    reader.read_samples(result.samples);
     return result;
 }
 }

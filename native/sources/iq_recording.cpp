@@ -60,6 +60,7 @@ void IqRecorder::configure(std::uint32_t rate, double mixer_hz, std::uint32_t ce
         throw std::invalid_argument("Invalid I/Q recording configuration");
     rate_ = rate;
     center_hz_ = center_hz;
+    samples_ = 0;
     // The receiver's DSP mixer uses a negative frequency to shift the tuner offset up.
     step_ = std::polar(1.0, -2 * std::numbers::pi * mixer_hz / rate);
     failure_.clear();
@@ -102,17 +103,17 @@ void IqRecorder::start(std::FILE* file) {
     oscillator_ = {1, 0};
 }
 
-void IqRecorder::push(std::span<const std::uint8_t> iq) {
+bool IqRecorder::push(std::span<const std::uint8_t> iq) {
     std::lock_guard lock(mutex_);
-    if (!file_) return;
+    if (!file_) return false;
     try {
         if (iq.size() % 2) throw std::invalid_argument("Incomplete I/Q recording sample");
-        const auto capacity = std::numeric_limits<std::uint32_t>::max() - (header_.size() - 8);
-        if (iq.size() > (capacity - data_bytes_) / 2)
-            throw std::runtime_error("I/Q WAV reached the 4 GiB RIFF limit");
+        const auto capacity = std::min<std::uint64_t>(max_data_bytes_,
+            std::numeric_limits<std::uint32_t>::max() - (header_.size() - 8)) / 4 * 4;
+        const auto count = std::size_t(std::min<std::uint64_t>(iq.size(), (capacity - data_bytes_) / 2));
         std::array<std::uint8_t, 32768> pcm{};
         std::size_t filled = 0;
-        for (std::size_t p = 0; p < iq.size(); p += 2) {
+        for (std::size_t p = 0; p < count; p += 2) {
             const auto value = std::complex<double>((double(iq[p]) - 128) / 128,
                                                     (double(iq[p + 1]) - 128) / 128) * oscillator_;
             oscillator_ *= step_;
@@ -122,16 +123,26 @@ void IqRecorder::push(std::span<const std::uint8_t> iq) {
                 pcm[filled++] = std::uint8_t(sample);
                 pcm[filled++] = std::uint8_t(sample >> 8);
             }
-            if (filled == pcm.size() || p + 2 == iq.size()) {
+            if (filled == pcm.size() || p + 2 == count) {
                 write(file_, std::span(pcm).first(filled));
                 data_bytes_ += std::uint32_t(filled);
                 filled = 0;
             }
         }
+        if (data_bytes_ == capacity) {
+            stop_locked();
+            return true;
+        }
+        return false;
     } catch (const std::exception& error) {
         failure_ = error.what();
         throw;
     }
+}
+
+std::uint64_t IqRecorder::samples() {
+    std::lock_guard lock(mutex_);
+    return samples_;
 }
 
 void IqRecorder::stop_locked() {

@@ -22,6 +22,7 @@
 
 #include <cospas/decoder.hpp>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 
 namespace cospas {
@@ -31,4 +32,17 @@ struct WavSignal {
     std::optional<std::uint32_t> center_hz;
 };
 WavSignal read_wav(const std::filesystem::path& path);
+class WavReader {
+public:
+    explicit WavReader(const std::filesystem::path& path);
+    std::uint32_t sample_rate_hz{};
+    std::uint64_t sample_count{};
+    std::optional<std::uint32_t> center_hz;
+    std::size_t read_samples(std::span<Sample> output);
+    void rewind();
+private:
+    std::ifstream input_;
+    std::uint16_t bits_{}, alignment_{};
+    std::uint64_t data_offset_{}, remaining_{};
+};
 }

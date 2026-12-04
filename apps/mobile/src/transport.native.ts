@@ -30,18 +30,31 @@ export function createTransport(handlers: TransportHandlers): Transport {
   const picked = new Map<string, string>();
   const samples = () => [...embedded, ...picked.keys()];
   let current: EngineHandlers | null = null;
+  let recordingLimitReached = false;
   const subscriptions = [
     SarsatNative.addListener("onLine", ({ stream, line }) => {
       if (stream === 1) current?.line(line); else current?.stderr(line + "\n");
     }),
     SarsatNative.addListener("onExit", ({ code }) => { const done = current; current = null; done?.close(code); }),
-    SarsatNative.addListener("onRecording", event => handlers.event({ type: "recording", ...event })),
+    SarsatNative.addListener("onRecording", event => {
+      handlers.event({ type: "recording", ...event,
+        saved: event.saved && recordingLimitReached
+          ? `${event.saved} · WAV size limit reached; reception continues.` : event.saved });
+      if (!event.file) recordingLimitReached = false;
+    }),
   ];
   const core = new SessionCore((args, engine) => {
     current = engine;
     SarsatNative.start(args).catch((error: Error) => { current = null; engine.error(error); engine.close(1); });
     return { stop: () => SarsatNative.stop(), kill: () => SarsatNative.stop() };
-  }, samples, sample => picked.get(sample) ?? `${SarsatNative.samplesDirectory()}/${sample}`, handlers.event);
+  }, samples, sample => picked.get(sample) ?? `${SarsatNative.samplesDirectory()}/${sample}`, event => {
+    if (event.type !== "recordingLimit") return handlers.event(event);
+    recordingLimitReached = true;
+    SarsatNative.stopRecording().catch((error: Error) => {
+      recordingLimitReached = false;
+      handlers.event({ type: "error", message: `Could not publish the size-limited capture: ${error.message}` });
+    });
+  });
   setTimeout(() => handlers.connection(true), 0);
   return {
     label: "Embedded native engine · Android",
@@ -90,11 +103,11 @@ export function createTransport(handlers: TransportHandlers): Transport {
     },
     close() { subscriptions.forEach(subscription => subscription.remove()); core.stop(); },
     async pickFile() {
-      const result = await DocumentPicker.getDocumentAsync({ type: ["audio/wav", "audio/x-wav", "audio/*"], copyToCacheDirectory: true });
+      const result = await DocumentPicker.getDocumentAsync({ type: ["audio/wav", "audio/x-wav", "audio/*"], copyToCacheDirectory: false });
       if (result.canceled || !result.assets[0]) return null;
       const asset = result.assets[0];
       const name = `file/${asset.name}`.slice(0, 128);
-      picked.set(name, decodeURIComponent(asset.uri.replace(/^file:\/\//, "")));
+      picked.set(name, asset.uri.startsWith("file://") ? decodeURIComponent(asset.uri.slice(7)) : asset.uri);
       return name;
     },
   };

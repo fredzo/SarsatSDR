@@ -443,8 +443,19 @@ the same screen provides recording controls.
 </table>
 
 Supported files contain **stereo I/Q**, not ordinary microphone audio:
-8-bit PCM, 16-bit PCM, or 32-bit floating-point WAV. Large files are loaded
-into memory, so available device RAM matters.
+8-bit PCM, 16-bit PCM, or 32-bit floating-point WAV. Playback reads bounded blocks,
+including captures near the 4 GiB limit. Android opens the selected file directly
+without copying it into the app cache. Explicit DC removal makes a bounded-memory
+preparation pass over the file, so preparing a large capture can take longer.
+
+The compact cyan dot-matrix display below PLAY/STOP shows source time as
+**HH:MM:SS.mmm**, excluding noise preroll. During recording it counts the I/Q
+samples written to the WAV, starting at zero when RECORD is pressed.
+During noise preroll, this display counts down with a minus sign and pale-yellow
+digits, then switches to cyan source time at zero.
+The progress bar shows current time on its left and capture duration on its right
+as **mm:ss**, with total minutes continuing beyond one hour. An unknown duration,
+including live recording, is shown as **--:--**.
 
 ![A real bundled WAV playing, with spectrum, scrolling history, PLAYING state, and advancing progress](images/playback.gif)
 
@@ -473,6 +484,8 @@ Received messages remain in the history after playback finishes.
 - Stopping the receiver, retuning, or reconnecting also finalizes the current
   recording. Use **OPEN WAV** later to replay a saved file.
 - RIFF/WAV size is limited to **4 GiB**, approximately **19 minutes**.
+  At this limit the WAV is finalized and saved automatically; **reception continues**.
+  A new recording can be started without restarting reception.
   Keep sufficient free storage. A write failure is reported and an incomplete
   capture is not published as a successful recording.
 - Native I/Q recording is not available in the Windows browser interface.

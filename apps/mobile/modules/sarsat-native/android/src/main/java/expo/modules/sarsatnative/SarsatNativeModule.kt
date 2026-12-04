@@ -156,7 +156,8 @@ class SarsatNativeModule : Module() {
 
   private fun devices() = usb.deviceList.values.filter(::supported)
 
-  private fun runCapture(arguments: List<String>, promise: Promise, rtl: Boolean) {
+  private fun runCapture(arguments: List<String>, promise: Promise, rtl: Boolean,
+                         inputDescriptor: ParcelFileDescriptor? = null) {
     rtlActive = rtl
     engine = thread(name = "sarsat-engine") {
       val sink = object : NativeEngine.Sink {
@@ -177,6 +178,10 @@ class SarsatNativeModule : Module() {
         }
         connection?.close()
         connection = null
+        try { inputDescriptor?.close() } catch (error: Exception) {
+          code = 1
+          sendEvent("onLine", mapOf("stream" to 2, "line" to "WAV input: ${error.message}"))
+        }
         if (rtl) context.stopService(Intent(context, ReceptionService::class.java))
         engine = null
         sendEvent("onExit", mapOf("code" to code))
@@ -253,7 +258,23 @@ class SarsatNativeModule : Module() {
 
     AsyncFunction("start") { arguments: List<String>, promise: Promise ->
       if (engine != null) return@AsyncFunction promise.reject(CodedException("Session already active"))
-      if (arguments.firstOrNull() != "receive") return@AsyncFunction runCapture(arguments, promise, false)
+      if (arguments.firstOrNull() != "receive") {
+        val inputIndex = arguments.indexOf("--input") + 1
+        val input = arguments.getOrNull(inputIndex)
+        if (inputIndex > 0 && input?.startsWith("content://") == true) {
+          val descriptor = context.contentResolver.openFileDescriptor(Uri.parse(input), "r")
+            ?: throw CodedException("Could not open the selected WAV capture")
+          try {
+            val direct = arguments.toMutableList()
+            direct[inputIndex] = "/proc/self/fd/${descriptor.fd}"
+            runCapture(direct, promise, false, descriptor)
+          } catch (error: Exception) {
+            try { descriptor.close() } catch (cleanup: Exception) { error.addSuppressed(cleanup) }
+            throw error
+          }
+        } else runCapture(arguments, promise, false)
+        return@AsyncFunction
+      }
       val bus = arguments.indexOf("--bus").takeIf { it >= 0 }?.let { arguments[it + 1].toInt() }
       val address = arguments.indexOf("--address").takeIf { it >= 0 }?.let { arguments[it + 1].toInt() }
       val candidates = devices().filter { bus == null || location(it) == (bus to address) }
