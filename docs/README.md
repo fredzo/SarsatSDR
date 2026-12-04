@@ -72,7 +72,7 @@ messages, selected frame, and map visible together.
 <li><strong>Connection and session status.</strong> ONLINE identifies the Android connection to the native service; it is not proof that a beacon is being received. RECEIVING means a session is running. STOPPED and RETRYING indicate an idle session or a receiver restart.</li>
 <li><strong>Acquisition indicator and timer.</strong> The cyan arc rotates while processing runs. With FGB countdown enabled, the number is either the remaining countdown or the elapsed count.</li>
 <li><strong>Start/stop reception.</strong> The green triangle starts the RTL-SDR receiver; the red square stops the active session. An active recording is finalized when reception stops.</li>
-<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. Yellow FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder and its spectral peak stands at least 15 dB above the surrounding local power floor, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). Weak or diffuse rejected FGB candidates do not light CLP; their normal acquisition sensitivity is unchanged. New capacity events are ignored during the first three seconds of each acquisition while AGC settles, and are not replayed afterward. Reaching the FGB candidate limit alone does not light CLP. Each new capacity event restarts a three-minute hold; the indicator blinks rapidly during the final three seconds, then turns off automatically. Long-press a CLP indicator to clear it immediately with the same confirmation beep as a countdown reset, at Notification volume. Indicators survive tab changes and new acquisitions while their timers run.</li>
+<li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. Yellow FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder and its spectral peak stands at least 15 dB above the surrounding local power floor, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). Weak or diffuse rejected FGB candidates do not light CLP; their normal acquisition sensitivity is unchanged. New capacity events are ignored during the first three seconds of each acquisition while AGC settles, and are not replayed afterward. Reaching the FGB candidate limit alone does not light CLP. Each new capacity event restarts a two-minute hold; the indicator blinks rapidly during the final ten seconds, then turns off automatically. Long-press a CLP indicator to clear it immediately with the same confirmation beep as a countdown reset, at Notification volume. Indicators survive tab changes and new acquisitions while their timers run.</li>
 <li><strong>Waterfall.</strong> The newest signal history appears at the top and moves down. Brighter colors indicate stronger levels relative to the selected display settings.</li>
 <li><strong>Received frames.</strong> Tap a row to select it. The highlight identifies the active message. The list includes generation, type, mode, frequency, locator when available, and BCH status.</li>
 <li><strong>Current frame.</strong> The compact summary includes beacon identification, mode, country, reported position, and error-correction status. When a position exists, the copy button opens the <a href="#copy-coordinates">coordinate copy/QR popup</a> with decimal, degrees/minutes/seconds, and locator formats.</li>
@@ -645,6 +645,12 @@ These are advanced controls. Start with defaults and compare the same recording
 when testing a change. Raising allowed errors is not a substitute for a clean
 signal.
 
+Strong FGB candidates that fail normal synchronization or BCH can use a bounded
+Manchester differential retry. This tolerates some PLL tracking failures without
+changing the default PLL values, PRE filters, candidate budget, or correction
+limits. Successful normal decodes remain unchanged; the phase graph still shows
+the original PLL error.
+
 ### 🛰️ RTL-SDR: SGB
 
 <table>
@@ -674,6 +680,13 @@ signal.
 | PRN alignment | Late |
 | Quality Check | Enabled |
 | Show invalid / over-limit SGB BCH | Disabled |
+
+Strong, quality-accepted SGB candidates with failed BCH can try three alternate
+PLL passes. If necessary, bounded joint I/Q polarity reconstruction uses measured
+PLL stress and exact BCH parity, accepting **zero corrections only**. Neither
+the quality gate nor normal BCH limits are relaxed. Severe fading and complex
+slips can still prevent decoding; the investigated burst at 459 s remains
+unresolved.
 
 <a id="restoring-defaults"></a>
 

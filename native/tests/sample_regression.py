@@ -91,8 +91,10 @@ def check_corrections(frame):
 
 
 def check_sample(cli, sample, block_samples=None, worker_queue=None):
-    expected = re.findall(r"^```([0-9A-F]{28,63})```", sample.with_suffix(".md").read_text(encoding="utf-8"),
-                          flags=re.MULTILINE)
+    description = sample.with_suffix(".md").read_text(encoding="utf-8")
+    expected = re.findall(r"^```([0-9A-F]{28,63})```", description, flags=re.MULTILINE)
+    expected_raw = re.search(r"^Expected raw: `([0-9A-F]{28,63})`$", description, flags=re.MULTILINE)
+    expected_corrections = re.search(r"^BCH corrections: (\d+)$", description, flags=re.MULTILINE)
     assert expected, f"No expected frame in {sample.with_suffix('.md')}"
     command = [str(cli), "decode", "--input", str(sample), "--json"]
     if block_samples is not None:
@@ -156,6 +158,10 @@ def check_sample(cli, sample, block_samples=None, worker_queue=None):
         expected_mode = "self_test" if ((generation == 2 and int(word[0], 16) & 8) or
                                        (generation == 1 and fgb_header(bits(word, 144))[1])) else "normal"
         assert match["mode"] == expected_mode
+        if expected_raw:
+            assert match["rawHex"] == expected_raw.group(1), "Documented received word changed"
+        if expected_corrections:
+            assert match["bch"][0]["correctedErrors"] == int(expected_corrections.group(1))
     assert not missing and not unmatched, (
         f"{sample.name}: missing={missing}, unexpected={list(unmatched)}, "
         f"diagnostics={output['diagnostics']}")

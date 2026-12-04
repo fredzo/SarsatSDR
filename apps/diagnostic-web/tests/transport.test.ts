@@ -625,6 +625,23 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       assert.ok(frame.fgbBitStartSample + 144 * 18 <= frame.traces.phase.values.length);
       assert.ok(frame.traces.phase.values.length <= 4400);
     }
+    if (sample === "mobile-sgb-multiple-slips.wav") {
+      assert.equal(frames.length, 1);
+      const frame = frames[0];
+      assert.equal(frame.rawHex, "BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B");
+      assert.equal(frame.correctedHex, frame.rawHex);
+      assert.deepEqual(frame.bch, [{ valid: true, correctedErrors: 0 }]);
+      assert.ok(frame.traces);
+      const { i, q } = frame.traces;
+      assert.equal(i.stride, 1);
+      assert.equal(q.stride, 1);
+      assert.equal(i.values.length, 150);
+      assert.equal(q.values.length, 150);
+      const polarity = i.values.slice(20, 25).reduce((sum, value, n) => sum + value + q.values[n + 20], 0);
+      const received = i.values.slice(25).flatMap((value, n) =>
+        [Number((value <= 0) === (polarity >= 0)), Number((q.values[n + 25] <= 0) === (polarity >= 0))]).join("");
+      assert.equal(received, BigInt(`0x${frame.rawHex}`).toString(2).slice(-250));
+    }
   });
   assert.deepEqual(settings, originalSettings, "Profiles must not modify radio defaults");
 });

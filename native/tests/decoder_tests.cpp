@@ -148,12 +148,46 @@ void fgb_capacity_peaks() {
     require(cospas::FgbCandidates(power, rise, settings).select({}, true, true).rise < settings.fgb_over_peak_db,
             "Local contrast bypassed the normal temporal-rise threshold");
 }
+
+void sgb_polarity_reconstruction() {
+    const cospas::BchDecoder decoder(8, 0x11d, 6);
+    const auto original = bits("BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B", 250);
+    const std::vector<std::size_t> transitions{29, 36, 52, 55, 77};
+    const std::vector<std::size_t> candidates{
+        4, 9, 13, 16, 21, 25, 29, 31, 36, 38, 42, 45, 49, 52, 55, 59, 63, 69, 74, 77};
+    auto slipped = original;
+    for (const auto boundary : transitions)
+        for (auto n = boundary * 2; n < slipped.size(); ++n) slipped[n] ^= 1;
+    require(!decoder.decode(slipped).valid, "Multiple polarity slips must exceed ordinary BCH repair");
+    const auto restored = decoder.sgb_polarity_transitions(slipped, candidates);
+    require(restored == transitions, "Exact parity did not select the evidenced polarity transitions");
+    for (const auto boundary : restored)
+        for (auto n = boundary * 2; n < slipped.size(); ++n) slipped[n] ^= 1;
+    require(slipped == original && decoder.decode(slipped).corrected_errors == 0,
+            "Polarity recovery must produce the original word without BCH corrections");
+    slipped[15] ^= 1;
+    require(decoder.sgb_polarity_transitions(slipped, candidates).empty(),
+            "Polarity recovery accepted an ordinary bit error needing BCH repair");
+    require(decoder.sgb_polarity_transitions(original, candidates).empty(),
+            "A valid word must not acquire polarity transitions");
+    std::vector<std::size_t> excessive;
+    for (std::size_t n = 1; n <= 25; ++n) excessive.push_back(n);
+    require_invalid([&] { decoder.sgb_polarity_transitions(original, excessive); });
+    require_invalid([&] { decoder.sgb_polarity_transitions(original, std::array<std::size_t, 2>{29, 29}); });
+    excessive.resize(13);
+    slipped = original;
+    for (const auto boundary : excessive)
+        for (auto n = boundary * 2; n < slipped.size(); ++n) slipped[n] ^= 1;
+    require(decoder.sgb_polarity_transitions(slipped, excessive).empty(),
+            "Polarity recovery exceeded its twelve-transition limit");
+}
 }
 
 int main() {
     try {
         fgb_candidate_admission();
         fgb_capacity_peaks();
+        sgb_polarity_reconstruction();
         cospas::SgbCandidateActivity activity;
         constexpr std::uint64_t warmup = 3 * 76800;
         for (std::uint64_t sample = 0; sample < warmup; sample += 100)

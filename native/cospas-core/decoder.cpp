@@ -212,6 +212,7 @@ public:
         broadband_ = broadband;
         strong_ = false;
         late_ = false;
+        late_differential_ = false;
         late_bch_checked_ = false;
         late_frame_bits_ = 144;
         discarded_ = 0;
@@ -243,6 +244,7 @@ public:
             const auto z = stage3_[n] * Sample(float(std::cos(phase_)), float(std::sin(phase_)));
             const float error = -std::atan2(z.imag(), z.real());
             discriminator_[count_] = error;
+            carrier_[count_] = stage3_[n];
             phase_ += (count_ < 650 ? settings_.fgb_alpha : settings_.fgb_zeta) * error;
             if (count_ == 650) frequency_average_ /= 350.0f;
             if (count_ < 650) frequency_error_ += settings_.fgb_beta * error;
@@ -257,6 +259,10 @@ public:
             if (count_ < 3900) return {};
             if (count_ == 3900) {
                 auto frame = synchronize();
+                if (strong_ && (!frame || !acceptable(*frame))) {
+                    auto recovered = recover_differential();
+                    if (recovered && acceptable(*recovered)) frame = std::move(recovered);
+                }
                 if (frame || !strong_) {
                     runtime_ms_ = -1;
                     return frame;
@@ -269,8 +275,17 @@ public:
             }
         }
         if (!late_bch_checked_ && count_ >= late_header_offset + 106 * 18) {
-            const auto bits = slice(late_header_offset, 106);
-            const auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
+            auto bits = slice(late_header_offset, 106, late_differential_);
+            auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
+            if (!late_differential_ && (!one.valid || one.corrected_errors > settings_.fgb_max_errors)) {
+                bits = slice(late_header_offset, 106, true);
+                bool test = false;
+                if (header_errors(bits, test) == 0 &&
+                    (test ? settings_.fgb_self_test : settings_.fgb_normal)) {
+                    one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
+                    late_differential_ = one.valid && one.corrected_errors <= settings_.fgb_max_errors;
+                }
+            }
             if (!one.valid || one.corrected_errors > settings_.fgb_max_errors) {
                 runtime_ms_ = -1;
                 return {};
@@ -280,15 +295,66 @@ public:
         }
         if (count_ < late_header_offset + late_frame_bits_ * 18) return {};
         runtime_ms_ = -1;
-        return synchronize(late_header_offset);
+        auto frame = synchronize(late_header_offset, late_differential_);
+        if (!frame || !acceptable(*frame)) {
+            auto recovered = recover_differential(late_header_offset);
+            if (recovered && acceptable(*recovered)) return recovered;
+        }
+        return frame;
     }
 private:
     static constexpr std::size_t late_header_offset = 1152;
     static constexpr std::size_t late_trial_samples = 900 * 7200 / 1000;
     static constexpr std::size_t late_header_deadline = late_trial_samples - (144 - 24) * 18;
 
-    float sync_score(std::size_t offset) const {
+    bool acceptable(const Frame& frame) const {
+        return frame.bch_valid[0] && frame.bch_valid[1] &&
+            frame.corrected_errors[0] <= settings_.fgb_max_errors &&
+            frame.corrected_errors[1] <= settings_.fgb_bch2_max_errors;
+    }
+    std::optional<Frame> recover_differential(std::optional<std::size_t> header = {}) const {
+        auto best = header.value_or(800);
+        if (!header) {
+            float score = 0;
+            for (std::size_t offset = 800; offset < 1200; ++offset) {
+                const auto value = sync_score(offset, true);
+                if (value > score) { score = value; best = offset; }
+            }
+        }
+        // Try at most one Manchester half-symbol of timing uncertainty on either side.
+        std::optional<Frame> recovered;
+        int support = 0;
+        for (int step = 0; step <= 16; ++step) {
+            const int delta = step == 0 ? 0 : (step & 1 ? -(step + 1) / 2 : step / 2);
+            const auto offset = std::size_t(int(best) + delta);
+            if (offset + (late_ ? late_frame_bits_ : 144) * 18 > count_) continue;
+            auto frame = synchronize(offset, true);
+            if (!frame || !acceptable(*frame)) continue;
+            if (recovered) {
+                const auto end = frame->bch_count == 2 ? 144 : 106;
+                if (frame->self_test != recovered->self_test || frame->bch_count != recovered->bch_count ||
+                    !std::equal(frame->corrected_bits.begin() + 24, frame->corrected_bits.begin() + end,
+                                recovered->corrected_bits.begin() + 24)) return {};
+            } else recovered = std::move(frame);
+            ++support;
+        }
+        return support >= 2 ? recovered : std::nullopt;
+    }
+    Sample half_product(std::size_t offset) const {
+        Sample first{}, second{};
+        for (int n = 1; n < 8; ++n) first += carrier_[offset + std::size_t(n)];
+        for (int n = 10; n < 17; ++n) second += carrier_[offset + std::size_t(n)];
+        // Remove residual carrier rotation between Manchester halves, not the PLL's data phase.
+        const float rotation = -9 * frequency_average_;
+        return first * std::conj(second) * Sample(std::cos(rotation), std::sin(rotation));
+    }
+    float sync_score(std::size_t offset, bool differential = false) const {
         float score = 0;
+        if (differential) {
+            for (int bit = 0; bit < 16; ++bit)
+                score += (bit < 15 ? 1 : -1) * half_product(offset + std::size_t(bit * 18)).imag();
+            return score;
+        }
         for (int bit = 0; bit < 16; ++bit) {
             for (int half = 0; half < 2; ++half)
                 for (int n = 0; n < 9; ++n) {
@@ -298,9 +364,13 @@ private:
         }
         return score / 288.0f;
     }
-    Bits slice(std::size_t offset, std::size_t length = 144) const {
+    Bits slice(std::size_t offset, std::size_t length = 144, bool differential = false) const {
         Bits bits(length);
         for (std::size_t bit = 0; bit < bits.size(); ++bit) {
+            if (differential) {
+                bits[bit] = half_product(offset + bit * 18).imag() > 0;
+                continue;
+            }
             float first = 0, second = 0;
             for (int n = 1; n < 8; ++n) first += discriminator_[offset + bit * 18 + std::size_t(n)];
             for (int n = 10; n < 17; ++n) second += discriminator_[offset + bit * 18 + std::size_t(n)];
@@ -311,6 +381,7 @@ private:
     bool recover_late_header() {
         std::size_t best = 0;
         float score = 0;
+        const auto first_offset = next_header_offset_;
         for (; next_header_offset_ + 24 * 18 <= count_ &&
                next_header_offset_ + 144 * 18 <= late_trial_samples; ++next_header_offset_) {
             const auto offset = next_header_offset_;
@@ -322,11 +393,24 @@ private:
             const float value = sync_score(offset);
             if (value > score) { score = value; best = offset; }
         }
+        if (best == 0) {
+            for (auto offset = first_offset; offset < next_header_offset_; ++offset) {
+                const auto bits = slice(offset, 24, true);
+                bool test = false;
+                if (header_errors(bits, test) != 0 ||
+                    (test ? !settings_.fgb_self_test : !settings_.fgb_normal)) continue;
+                const auto value = sync_score(offset, true);
+                if (value > score) { score = value; best = offset; }
+            }
+            late_differential_ = best != 0;
+        }
         if (best == 0) return false;
         // Retain the PLL state, but move the late header into the normal trace window.
         discarded_ = best - late_header_offset;
         std::move(discriminator_.begin() + static_cast<std::ptrdiff_t>(discarded_),
                   discriminator_.begin() + static_cast<std::ptrdiff_t>(count_), discriminator_.begin());
+        std::move(carrier_.begin() + static_cast<std::ptrdiff_t>(discarded_),
+                  carrier_.begin() + static_cast<std::ptrdiff_t>(count_), carrier_.begin());
         count_ -= discarded_;
         late_ = true;
         return true;
@@ -335,23 +419,25 @@ private:
         return int(std::count(bits.begin(), bits.begin() + 15, std::uint8_t(1))) + (bits[15] == 0);
     }
     static int header_errors(const Bits& bits, bool& self_test) { return fgb_header_errors(bits, self_test); }
-    std::optional<Frame> synchronize(std::optional<std::size_t> header = {}) const {
+    std::optional<Frame> synchronize(std::optional<std::size_t> header = {}, bool differential = false) const {
         std::size_t best = header.value_or(800);
         float score = 0;
         if (!header) {
             for (std::size_t offset = 800; offset < 1200; ++offset) {
-                const float value = sync_score(offset);
+                const float value = sync_score(offset, differential);
                 if (value > score) { score = value; best = offset; }
             }
         }
         const auto length = late_ ? late_frame_bits_ : 144;
-        Bits bits = slice(best, length);
+        Bits bits = slice(best, length, differential);
         std::size_t bit_start = best;
         bool self_test = false;
         int errors = header_errors(bits, self_test);
         if (errors != 0) {
             for (const int delta : {-18, 18}) {
-                auto alternative = slice(static_cast<std::size_t>(static_cast<int>(best) + delta), length);
+                const auto offset = static_cast<std::size_t>(static_cast<int>(best) + delta);
+                if (offset + length * 18 > count_) continue;
+                auto alternative = slice(offset, length, differential);
                 bool alternative_test = false;
                 const int alternative_errors = header_errors(alternative, alternative_test);
                 if (alternative_errors < errors) {
@@ -365,10 +451,11 @@ private:
         }
         const int count = votes(bits);
         diagnostics_.fgb_max_sync_votes = std::max(diagnostics_.fgb_max_sync_votes, count);
-        if (diagnostics_.fgb_trial_count < diagnostics_.fgb_trials.size())
+        if (!differential && diagnostics_.fgb_trial_count < diagnostics_.fgb_trials.size())
             diagnostics_.fgb_trials[diagnostics_.fgb_trial_count++] =
                 {double(start_) / 230400, frequency_, count, int(best + discarded_)};
         if (errors > settings_.fgb_header_errors) return {};
+        if (late_ && errors != 0) return {};
         if (self_test ? !settings_.fgb_self_test : !settings_.fgb_normal) return {};
         const auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
         if ((!one.valid || one.corrected_errors > settings_.fgb_max_errors) &&
@@ -405,6 +492,7 @@ private:
     float runtime_ms_{-201};
     float level_dbfs_{}, above_noise_db_{};
     bool broadband_{}, strong_{}, late_{}, late_bch_checked_{};
+    bool late_differential_{};
     double frequency_{}, nco_phase_{};
     float phase_{}, frequency_error_{}, frequency_average_{};
     std::uint64_t start_{};
@@ -415,6 +503,7 @@ private:
     std::array<Sample, 100> stage2_{};
     std::array<Sample, 50> stage3_{};
     std::array<float, 4400> discriminator_{};
+    std::array<Sample, 4400> carrier_{};
 };
 
 class FgbDecoder {
@@ -554,7 +643,8 @@ float prn_value(bool test, int component, std::size_t chip, bool interpolate) {
 
 std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
                               bool test, int frequency_bin, float score,
-                              const DecoderSettings& settings, DecodeDiagnostics& diagnostics) {
+                              const DecoderSettings& settings, DecodeDiagnostics& diagnostics,
+                              bool retain_failure = false) {
     if (start + 76800 > input.size()) return {};
     Frame frame;
     frame.generation = 2;
@@ -619,7 +709,8 @@ std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
         }
     }
     const auto result = BchDecoder(8, 0x11d, 6).decode(frame.raw_bits);
-    if ((!result.valid || result.corrected_errors > settings.sgb_max_errors) && !settings.show_bch_failures) {
+    if ((!result.valid || result.corrected_errors > settings.sgb_max_errors) &&
+        !settings.show_bch_failures && !retain_failure) {
         ++diagnostics.sgb_bch_rejections;
         return {};
     }
@@ -630,11 +721,63 @@ std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
     return frame;
 }
 
+bool restore_sgb_polarity(Frame& frame) {
+    std::array<float, 125> stress{};
+    for (std::size_t n = 0; n < stress.size(); ++n)
+        for (std::size_t quarter = 0; quarter < 4; ++quarter)
+            stress[n] = std::max(stress[n], std::abs(frame.phase_error[(n + 25) * 4 + quarter]));
+    std::vector<std::size_t> peaks;
+    for (std::size_t n = 1; n + 1 < stress.size(); ++n) {
+        if (stress[n] < 1.49f || stress[n] <= stress[n - 1]) continue;
+        auto end = n;
+        while (end + 1 < stress.size() && stress[end + 1] == stress[n]) ++end;
+        if (end + 1 == stress.size() || stress[end + 1] >= stress[n]) { n = end; continue; }
+        float left = stress[n], right = stress[n];
+        for (auto p = n; p > 0 && stress[p - 1] <= stress[n]; --p) left = std::min(left, stress[p - 1]);
+        for (auto p = end + 1; p < stress.size() && stress[p] <= stress[n]; ++p) right = std::min(right, stress[p]);
+        if (stress[n] - std::max(left, right) >= .2f) peaks.push_back((n + end) / 2);
+        n = end;
+    }
+    const BchDecoder bch(8, 0x11d, 6);
+    Bits restored;
+    std::vector<std::size_t> selected;
+    for (const int shift : {0, -1, 1}) {
+        std::vector<std::size_t> boundaries;
+        for (const auto peak : peaks) {
+            const int position = int(peak) + shift;
+            if (position > 0 && position < 125) boundaries.push_back(std::size_t(position));
+        }
+        if (boundaries.empty() || boundaries.size() > 24) continue;
+        const auto transitions = bch.sgb_polarity_transitions(frame.raw_bits, boundaries);
+        if (transitions.empty()) continue;
+        auto bits = frame.raw_bits;
+        for (const auto boundary : transitions)
+            for (auto n = boundary * 2; n < bits.size(); ++n) bits[n] ^= 1;
+        const auto checked = bch.decode(bits);
+        if (!checked.valid || checked.corrected_errors != 0)
+            throw std::logic_error("SGB polarity reconstruction failed exact BCH validation");
+        if (!restored.empty() && restored != bits) return false;
+        restored = std::move(bits);
+        selected = transitions;
+    }
+    if (restored.empty()) return false;
+    for (const auto boundary : selected)
+        for (auto n = boundary + 25; n < frame.recovered_i.size(); ++n) {
+            frame.recovered_i[n] = -frame.recovered_i[n];
+            frame.recovered_q[n] = -frame.recovered_q[n];
+        }
+    frame.raw_bits = restored;
+    frame.corrected_bits = std::move(restored);
+    frame.corrected_errors = {0, 0};
+    frame.bch_valid = {true, true};
+    return true;
+}
+
 class SgbDecoder {
 public:
     SgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
         : settings(configuration), diagnostics(counters), fft(512), inverse(512) {}
-    void reset() { last_start = {}; activity.reset(); }
+    void reset() { last_start = {}; last_recovery = {}; activity.reset(); }
     void process(std::span<const Sample> signal, std::size_t block, std::uint64_t origin,
                  std::vector<Frame>& frames) {
         for (int n = 0; n < 512; ++n) fft.set(n, signal[block + std::size_t(n)]);
@@ -673,7 +816,40 @@ public:
                 std::abs(double(absolute_start) - double(*previous)) < 76800 * 0.8) continue;
             // Observe when the full one-second candidate window is available.
             if (activity.observe(origin + block + 76800)) ++diagnostics.sgb_capacity_exceedances;
-            if (auto frame = despread(signal, start, mode == 1, best_frequency, best_score, settings, diagnostics)) {
+            auto frame = despread(signal, start, mode == 1, best_frequency, best_score, settings, diagnostics, true);
+            const auto acceptable = [&](const Frame& value) {
+                return value.bch_valid[0] && value.corrected_errors[0] <= settings.sgb_max_errors;
+            };
+            auto& recovery_start = last_recovery[std::size_t(mode)];
+            if (frame && !acceptable(*frame) && best_score >= std::max(70.0f, 2 * settings.sgb_detection_threshold) &&
+                (!recovery_start || std::abs(double(absolute_start) - double(*recovery_start)) >= 76800 * .8)) {
+                recovery_start = absolute_start;
+                std::vector<Frame> failed;
+                failed.push_back(*frame);
+                const std::array<std::array<float, 2>, 3> profiles{{
+                    {settings.sgb_phase_gain, 0}, {1.6f, .25f}, {2.0f, .25f}
+                }};
+                for (const auto& profile : profiles) {
+                    if (profile[0] == settings.sgb_phase_gain && profile[1] == settings.sgb_filter) continue;
+                    auto retry_settings = settings;
+                    retry_settings.sgb_phase_gain = profile[0];
+                    retry_settings.sgb_filter = profile[1];
+                    DecodeDiagnostics retry_diagnostics;
+                    auto retry = despread(signal, start, mode == 1, best_frequency, best_score,
+                                          retry_settings, retry_diagnostics, true);
+                    if (!retry) continue;
+                    if (acceptable(*retry)) { frame = std::move(retry); break; }
+                    failed.push_back(std::move(*retry));
+                }
+                if (!acceptable(*frame))
+                    for (auto& retry : failed)
+                        if (restore_sgb_polarity(retry)) { frame = std::move(retry); break; }
+            }
+            if (frame && !acceptable(*frame) && !settings.show_bch_failures) {
+                ++diagnostics.sgb_bch_rejections;
+                frame.reset();
+            }
+            if (frame) {
                 frame->time_seconds = double(absolute_start) / 76800;
                 if (frame->bch_valid[0]) last_start[std::size_t(mode)] = absolute_start;
                 frames.push_back(std::move(*frame));
@@ -686,6 +862,7 @@ private:
     Fft fft, inverse;
     std::array<Sample, 512> spectrum{};
     std::array<std::optional<std::uint64_t>, 2> last_start{};
+    std::array<std::optional<std::uint64_t>, 2> last_recovery{};
     SgbCandidateActivity activity;
 };
 
@@ -970,6 +1147,55 @@ BchResult BchDecoder::decode(std::span<const std::uint8_t> input) const {
     result.corrected_errors = result.valid ? degree : limit_ + 1;
     if (!result.valid) result.bits.assign(input.begin(), input.end());
     return result;
+}
+
+std::vector<std::size_t> BchDecoder::sgb_polarity_transitions(
+    std::span<const std::uint8_t> bits, std::span<const std::size_t> boundaries) const {
+    if (order_ != 255 || limit_ != 6 || bits.size() != 250 || boundaries.size() > 24 ||
+        std::any_of(bits.begin(), bits.end(), [](auto bit) { return bit > 1; }) ||
+        std::any_of(boundaries.begin(), boundaries.end(), [](auto n) { return n == 0 || n >= 125; }) ||
+        !std::is_sorted(boundaries.begin(), boundaries.end()) ||
+        std::adjacent_find(boundaries.begin(), boundaries.end()) != boundaries.end())
+        throw std::invalid_argument("Invalid SGB polarity reconstruction input");
+    const auto key = [&](std::span<const std::uint8_t> word) {
+        const auto syndrome = syndromes(word);
+        std::uint64_t result = 0;
+        for (int n = 0; n < 6; ++n) result |= std::uint64_t(syndrome[std::size_t(2 * n + 1)]) << (8 * n);
+        return result;
+    };
+    // 24 independent polarity variables retain at least 24 exact parity constraints.
+    std::array<std::uint64_t, 48> basis{};
+    std::array<std::uint32_t, 48> flags{};
+    for (std::size_t n = 0; n < boundaries.size(); ++n) {
+        Bits suffix(250);
+        std::fill(suffix.begin() + static_cast<std::ptrdiff_t>(2 * boundaries[n]), suffix.end(), 1);
+        auto value = key(suffix);
+        auto mask = std::uint32_t(1) << n;
+        for (int pivot = 47; pivot >= 0; --pivot) {
+            if (!(value & (std::uint64_t(1) << pivot))) continue;
+            if (!basis[std::size_t(pivot)]) {
+                basis[std::size_t(pivot)] = value;
+                flags[std::size_t(pivot)] = mask;
+                break;
+            }
+            value ^= basis[std::size_t(pivot)];
+            mask ^= flags[std::size_t(pivot)];
+        }
+        if (!value) return {};
+    }
+    auto value = key(bits);
+    std::uint32_t solution = 0;
+    for (int pivot = 47; pivot >= 0; --pivot) {
+        if (!(value & (std::uint64_t(1) << pivot))) continue;
+        if (!basis[std::size_t(pivot)]) return {};
+        value ^= basis[std::size_t(pivot)];
+        solution ^= flags[std::size_t(pivot)];
+    }
+    std::vector<std::size_t> transitions;
+    for (std::size_t n = 0; n < boundaries.size(); ++n)
+        if (solution & (std::uint32_t(1) << n)) transitions.push_back(boundaries[n]);
+    if (transitions.size() > 12) return {};
+    return transitions;
 }
 
 int fgb_header_errors(std::span<const std::uint8_t> bits, bool& self_test) {

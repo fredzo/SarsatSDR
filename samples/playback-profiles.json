@@ -1,4 +1,29 @@
 {
+  "mobile-fgb-fading.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 2000,
+    "settings": { "fgb": true, "sgb": false }
+  },
+  "mobile-fgb-missed.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 2000,
+    "settings": { "fgb": true, "sgb": false }
+  },
+  "mobile-sgb-multiple-slips.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
+  "mobile-sgb-pll.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
+  "mobile-sgb-polarity.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
   "cnes-long-1.wav": {
     "removeDc": true,
     "noisePrerollMs": 2000,

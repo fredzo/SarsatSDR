@@ -33,36 +33,39 @@ test("FGB meter fills proportionally to the candidate limit and saturates at ten
   assert.equal(detectionSegments(3, 10), 3, "SGB keeps its one-LED-per-detection scale");
 });
 
-test("CLP expires three minutes after the latest new event, blinking for the final three seconds", () => {
+test("CLP expires two minutes after the latest new event, blinking for the final ten seconds", () => {
   const capacity = new DecoderCapacityIndicators();
   capacity.update(1, 0, 0);
-  assert.equal(capacity.nextChangeAt, 177000);
-  assert.deepEqual(capacity.tick(176999), { fgb: true, sgb: false });
-  assert.deepEqual(capacity.tick(177000), { fgb: true, sgb: false });
-  assert.equal(capacity.nextChangeAt, 177125);
-  assert.deepEqual(capacity.tick(177125), { fgb: false, sgb: false });
-  assert.deepEqual(capacity.tick(177250), { fgb: true, sgb: false });
-  assert.deepEqual(capacity.update(1, 0, 177375), { fgb: false, sgb: false }, "Unchanged counters do not restart the delay");
-  assert.deepEqual(capacity.update(2, 1, 177400), { fgb: true, sgb: true }, "New events stop blinking and restart the delay");
-  capacity.clear("fgb", 177500);
-  assert.deepEqual(capacity.tick(354525), { fgb: false, sgb: false });
+  assert.equal(capacity.nextChangeAt, 110000);
+  assert.deepEqual(capacity.tick(109999), { fgb: true, sgb: false });
+  assert.deepEqual(capacity.tick(110000), { fgb: true, sgb: false });
+  assert.equal(capacity.nextChangeAt, 110125);
+  assert.deepEqual(capacity.tick(110125), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.tick(110250), { fgb: true, sgb: false });
+  assert.deepEqual(capacity.update(1, 0, 110375), { fgb: false, sgb: false }, "Unchanged counters do not restart the delay");
+  assert.deepEqual(capacity.update(2, 1, 110400), { fgb: true, sgb: true }, "New events stop blinking and restart the delay");
+  assert.equal(capacity.nextChangeAt, 220400);
+  capacity.clear("fgb", 110500);
+  assert.deepEqual(capacity.tick(220525), { fgb: false, sgb: false });
   capacity.beginSession();
-  assert.deepEqual(capacity.tick(354650), { fgb: false, sgb: true }, "Session changes preserve running timers");
-  assert.deepEqual(capacity.tick(357400), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.tick(220650), { fgb: false, sgb: true }, "Session changes preserve running timers");
+  assert.deepEqual(capacity.tick(230275), { fgb: false, sgb: false }, "Blinking continues through the last interval");
+  assert.equal(capacity.nextChangeAt, 230400);
+  assert.deepEqual(capacity.tick(230400), { fgb: false, sgb: false });
   assert.equal(capacity.nextChangeAt, null);
-  assert.deepEqual(capacity.update(0, 0, 357500), { fgb: false, sgb: false });
-  assert.deepEqual(capacity.update(0, 1, 357600), { fgb: false, sgb: true });
+  assert.deepEqual(capacity.update(0, 0, 230500), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.update(0, 1, 230600), { fgb: false, sgb: true });
 });
 
 test("CLP timers remain independent and expired events cannot relight them", () => {
   const capacity = new DecoderCapacityIndicators();
   capacity.update(1, 0, 0);
   capacity.update(1, 1, 1000);
-  assert.deepEqual(capacity.tick(180000), { fgb: false, sgb: true });
-  assert.deepEqual(capacity.tick(181000), { fgb: false, sgb: false });
-  assert.deepEqual(capacity.update(1, 1, 181100), { fgb: false, sgb: false });
-  capacity.update(2, 1, 181200);
-  assert.deepEqual(capacity.clear("fgb", 181300), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.tick(120000), { fgb: false, sgb: true });
+  assert.deepEqual(capacity.tick(121000), { fgb: false, sgb: false });
+  assert.deepEqual(capacity.update(1, 1, 121100), { fgb: false, sgb: false });
+  capacity.update(2, 1, 121200);
+  assert.deepEqual(capacity.clear("fgb", 121300), { fgb: false, sgb: false });
   assert.equal(capacity.nextChangeAt, null);
 });
 

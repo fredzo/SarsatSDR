@@ -44,6 +44,8 @@ class BchDecoder {
 public:
     BchDecoder(int degree, int primitive, int correction_limit);
     BchResult decode(std::span<const std::uint8_t> bits) const;
+    std::vector<std::size_t> sgb_polarity_transitions(
+        std::span<const std::uint8_t> bits, std::span<const std::size_t> boundaries) const;
 private:
     int multiply(int a, int b) const;
     int divide(int a, int b) const;

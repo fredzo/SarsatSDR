@@ -43,8 +43,8 @@ export class DecoderCapacityIndicators {
   get clipped() { return this.held; }
   beginSession() { this.previous = { fgb: 0, sgb: 0 }; }
   update(fgb: number, sgb: number, now = performance.now()) {
-    if (fgb > this.previous.fgb) this.expires.fgb = now + 180000;
-    if (sgb > this.previous.sgb) this.expires.sgb = now + 180000;
+    if (fgb > this.previous.fgb) this.expires.fgb = now + 120000;
+    if (sgb > this.previous.sgb) this.expires.sgb = now + 120000;
     this.previous = { fgb, sgb };
     return this.tick(now);
   }
@@ -54,9 +54,9 @@ export class DecoderCapacityIndicators {
       const end = this.expires[generation];
       if (end === null) return false;
       if (now >= end) { this.expires[generation] = null; return false; }
-      const blinking = now >= end - 3000;
-      const phase = blinking ? Math.floor((now - (end - 3000)) / 125) : 0;
-      const next = blinking ? Math.min(end, end - 3000 + (phase + 1) * 125) : end - 3000;
+      const blinking = now >= end - 10000;
+      const phase = blinking ? Math.floor((now - (end - 10000)) / 125) : 0;
+      const next = blinking ? Math.min(end, end - 10000 + (phase + 1) * 125) : end - 10000;
       this.nextChangeAt = this.nextChangeAt === null ? next : Math.min(this.nextChangeAt, next);
       return !blinking || phase % 2 === 0;
     };

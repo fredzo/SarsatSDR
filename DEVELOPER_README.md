@@ -632,8 +632,36 @@ a matching header is released after the approximately 600 ms search deadline.
 These limits are evaluated on processing blocks of approximately 6.94 ms.
 BCH-1 is checked as soon as available, even when failed
 frames are shown; invalid or over-limit BCH-1 stops the extension immediately.
-Normal header/BCH limits, short user RunTime values, PRE exclusions, candidate
-budgets and SGB processing remain unchanged. See [real-fgb](samples/real-fgb.md).
+Normal header/BCH limits, short user RunTime values, PRE exclusions and candidate
+budgets remain unchanged. See [real-fgb](samples/real-fgb.md).
+
+After a failed normal FGB header/BCH check, a strong candidate can retry using
+the complex product of its Manchester half-symbol sums, with residual carrier
+rotation removed. At most 17 nearby timing positions are tried; at least two
+must agree on the protected word, and conflicting valid words reject the retry.
+Late-header recovery still requires an exact header. Existing header,
+mode and BCH limits still apply. Complex history shares the bounded late-header
+buffer and its sliding/reset behavior. Successful normal frames always win.
+The engineering phase trace remains the original PLL error, not a synthetic
+trace made from the differential bits.
+
+After SGB BCH failure on a quality-accepted candidate, recovery requires PRN
+correlation >= max(70, twice the configured threshold). Up to three extra passes
+use (phase gain, filter) = (current, 0), (1.6, 0.25), (2, 0.25), retaining
+frequency gain, PRN alignment, quality and configured BCH limits. Recovery is
+limited to one candidate per 0.8 s per PRN mode; ordinary detection continues
+unchanged, including weak candidates and later successful normal passes.
+
+If those passes fail, clipped PLL-stress peaks can propose joint I/Q polarity
+boundaries, with three timing alignments. Each alignment has at most 24 independent
+boundary variables and 12 selected transitions. Exact BCH parity determines a
+unique solution; dependent variables and conflicting alignment solutions are
+rejected. Reconstruction accepts **zero BCH corrections only**, without a known
+payload. Recovered I/Q signs follow the reconstructed raw decisions. This
+recovers the multi-slip case at 444 s, but the more complex case at 459 s remains
+unresolved; no unrestricted polarity search or lower quality gate is used.
+See [mobile FGB fading](samples/mobile-fgb-fading.md) and
+[mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 FFTW plans require plan creation and batch calls to be serialized.
 
 ## ✅ Validation
@@ -646,13 +674,13 @@ npm run ui:test
 npm run ui:build
 ```
 
-The ten validated captures are checked in batch, incremental, and worker modes against
+The fifteen validated captures are checked in batch, incremental, and worker modes against
 documented expectations: protected words, corrections, and the absence of
 additional distinct frames. BCH-2 values documented as invalid are reported;
 expected values are never injected into the engine.
 Additional tests cover the C contract, I/Q format equivalence, NCO continuity,
 RTL registers, PLL, reconnection, USB errors, worker saturation, and shutdown.
-UI tests include all ten validated real-time playbacks through JSONL, including
+UI tests include all fifteen validated real-time playbacks through JSONL, including
 the exact received/corrected real-fgb word with zero header/BCH corrections.
 Acquisition tests also cover bounded late-header recovery, local spectral masking,
 disabled/damaged headers, short frames, immediate BCH rejection, trace alignment,
