@@ -208,6 +208,9 @@ The full header-error description remains available in the frame details.
 An FGB short or orbitography frame may legitimately have no BCH-2 badge.
 A corrected frame is not automatically invalid. Conversely, a BCH failure
 means its decoded fields should not be treated as reliable.
+The decoder suppresses an invalid FGB ghost only when a simultaneous valid
+neighbor and a coherent off-frequency carrier confirm it is a spurious lock.
+A nearby valid frame alone never hides a genuinely centered invalid frame.
 
 ### 🗂️ Saved sessions
 
@@ -351,7 +354,7 @@ modulation, synchronization, or suspect bits.
 <li><strong>Selected-message summary.</strong> Shows generation, source, received time, hexadecimal data, frequency, source time, frequency offset, and BCH status.</li>
 <li><strong>Zoom controls.</strong> Use - / + to zoom out/in, or pinch a trace. The initial view starts at the beginning of the frame.</li>
 <li><strong>Recovered SGB I/Q.</strong> I is green and Q is red. Both components share the same horizontal time window. This plot is specific to SGB.</li>
-<li><strong>Bits, hexadecimal data, and time scale.</strong> At sufficient zoom, inspect raw bits and their hexadecimal grouping. Drag horizontally to move along the message.</li>
+<li><strong>Bits, hexadecimal data, and time scale.</strong> At sufficient zoom, inspect raw bits and their hexadecimal grouping. Drag horizontally to move along the message. Yellow identifies corrected bits, including accepted FGB header mismatches. Only BCH check bits show green for OK or red for FAIL; a BCH with corrections has no background except its corrected bits remain yellow. Other bits stay uncolored.</li>
 <li><strong>Recovered phase / PLL error.</strong> Shows the tracked phase. For FGB this is the main trace, with the bit display beneath it; for SGB it sits below the I/Q plot.</li>
 </ol>
 </td>

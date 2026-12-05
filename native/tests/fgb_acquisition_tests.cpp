@@ -185,6 +185,23 @@ int main(int argc, char** argv) {
         const auto ordinary = receive(signal(false, .15f), 5, 406050000, 1600);
         require(ordinary.frames.size() == 1 && ordinary.target_end - ordinary.target_start < .55,
                 "Ordinary frame timing changed");
+        {
+            auto damaged = word();
+            for (const int bit : {30, 39, 48, 57}) damaged[std::size_t(bit)] ^= 1;
+            require(!cospas::BchDecoder(7, 0x89, 3).decode(std::span(damaged).subspan(24, 82)).valid,
+                    "Neighbor fixture must contain an actual BCH-1 failure");
+            auto input = signal(false, .15f);
+            const auto neighbor = signal(false, .15f, -19000, rate, .16, damaged);
+            for (std::size_t n = 0; n < input.size(); ++n) input[n] += neighbor[n];
+            cospas::DecoderSettings settings;
+            settings.show_fgb_bch_failures = true;
+            const auto received = receive(input, 5, 406050000, 4093, rate, settings);
+            require(std::any_of(received.frames.begin(), received.frames.end(), [&](const auto& frame) {
+                return frame.corrected_bits == word() && frame.bch_valid[0];
+            }) && std::any_of(received.frames.begin(), received.frames.end(), [&](const auto& frame) {
+                return frame.raw_bits == damaged && !frame.bch_valid[0];
+            }), "A simultaneous valid FGB neighbor hid a real invalid frame 3 kHz away");
+        }
         const auto header_time = [](const cospas::Frame& frame) {
             return frame.time_seconds + double(frame.fgb_bit_start_sample) / 7200;
         };

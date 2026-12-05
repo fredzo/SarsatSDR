@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { beaconLocator, geoUrl } from "@sarsat/shared/beacon-position";
-import { countryStatus, fitExtraFields, formatFieldFrequencies, frameDetailType, frameSummary, frameTableLayout, headerStatus, receivedTime } from "../../mobile/src/frame-summary";
+import { countryStatus, fitExtraFields, formatFieldFrequencies, frameDetailType, frameSummary, frameTableLayout, headerStatus, receivedTime, signalBitStatus } from "../../mobile/src/frame-summary";
 
 const frame = (generation: 1 | 2, fields: NonNullable<Frame["fields"]>): Frame => ({
   generation, mode: "normal", timeSeconds: 0, frequencyOffsetHz: 0, beaconType: generation === 1 ? "EPIRB" : "ELT",
@@ -30,6 +30,67 @@ const frame = (generation: 1 | 2, fields: NonNullable<Frame["fields"]>): Frame =
   bch: [{ valid: true, correctedErrors: 0 }], fields,
 });
 const field = (name: string, value: string, section = "Identification") => ({ name, value, section });
+
+test("Signal colors only FGB BCH check bits, leaving data and absent BCH-2 uncolored", () => {
+  const fgb = frame(1, []);
+  fgb.rawHex = fgb.correctedHex = "FFFE2F" + "0".repeat(30);
+  fgb.bch.push({ valid: false, correctedErrors: null });
+  assert.equal(signalBitStatus(fgb, 23), undefined);
+  assert.equal(signalBitStatus(fgb, 24), undefined);
+  assert.equal(signalBitStatus(fgb, 84), undefined);
+  assert.equal(signalBitStatus(fgb, 85), "valid");
+  assert.equal(signalBitStatus(fgb, 105), "valid");
+  assert.equal(signalBitStatus(fgb, 106), undefined);
+  assert.equal(signalBitStatus(fgb, 131), undefined);
+  assert.equal(signalBitStatus(fgb, 132), "invalid");
+  assert.equal(signalBitStatus(fgb, 143), "invalid");
+  fgb.bch.pop();
+  assert.equal(signalBitStatus(fgb, 132), undefined);
+  assert.equal(signalBitStatus(fgb, 143), undefined);
+});
+
+test("Signal highlights accepted FGB header mismatches in both modes without rewriting the stored word", () => {
+  for (const [mode, header, errors, changed] of [
+    ["normal", "FFFA3F", 2, [13, 19]],
+    ["self_test", "FFFED8", 1, [20]],
+  ] as const) {
+    const fgb = { ...frame(1, []), mode, headerErrors: errors, rawHex: header + "0".repeat(30), correctedHex: header + "0".repeat(30) };
+    assert.deepEqual(Array.from({ length: 24 }, (_, bit) => signalBitStatus(fgb, bit)),
+      Array.from({ length: 24 }, (_, bit) => changed.some(index => index === bit) ? "corrected" : undefined));
+    assert.equal(fgb.rawHex, fgb.correctedHex);
+  }
+});
+
+test("Signal corrected data and parity bits stay yellow while corrected BCH check regions lose their background", () => {
+  const fgb = { ...frame(1, []), correctionLimit: 0, bch2Limit: 0 };
+  fgb.rawHex = "FFFE2F" + "0".repeat(30);
+  const corrected = [...fgb.rawHex];
+  for (const digit of [6, 21, 33]) corrected[digit] = "4";
+  fgb.correctedHex = corrected.join("");
+  fgb.bch = [{ valid: true, correctedErrors: 2 }, { valid: true, correctedErrors: 1 }];
+  for (const index of [25, 85, 133]) assert.equal(signalBitStatus(fgb, index), "corrected");
+  for (const index of [24, 84, 86, 105, 106, 131, 132, 134, 143])
+    assert.equal(signalBitStatus(fgb, index), undefined);
+});
+
+test("Signal SGB colors only its 48 BCH check bits and skips hexadecimal padding", () => {
+  const sgb = { ...frame(2, []), mode: "self_test" as const, rawHex: "8" + "0".repeat(62), correctedHex: "A" + "0".repeat(62) };
+  assert.equal(signalBitStatus(sgb, 0), undefined);
+  assert.equal(signalBitStatus(sgb, 1), undefined);
+  assert.equal(signalBitStatus(sgb, 2), "corrected");
+  assert.equal(signalBitStatus(sgb, 3), undefined);
+  assert.equal(signalBitStatus(sgb, 203), undefined);
+  assert.equal(signalBitStatus(sgb, 204), "valid");
+  assert.equal(signalBitStatus(sgb, 251), "valid");
+  sgb.bch[0] = { valid: false, correctedErrors: null };
+  assert.equal(signalBitStatus(sgb, 204), "invalid");
+  assert.equal(signalBitStatus(sgb, 251), "invalid");
+  sgb.bch[0] = { valid: true, correctedErrors: 1 };
+  assert.equal(signalBitStatus(sgb, 204), undefined);
+  assert.equal(signalBitStatus(sgb, 251), undefined);
+  sgb.correctedHex = sgb.correctedHex.slice(0, 51) + "8" + sgb.correctedHex.slice(52);
+  assert.equal(signalBitStatus(sgb, 204), "corrected");
+});
 
 test("Geo navigation uses signed decimal coordinates with six fractional digits", () => {
   assert.equal(geoUrl(48.123333, -1.234444), "geo:48.123333,-1.234444");

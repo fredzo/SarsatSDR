@@ -24,7 +24,7 @@ import { Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Linking, Mo
 import { Picker } from "@react-native-picker/picker";
 import Slider from "@react-native-community/slider";
 import * as Clipboard from "expo-clipboard";
-import Svg, { G, Path, Polyline, SvgXml, Text as SvgText } from "react-native-svg";
+import Svg, { G, Path, Polyline, Rect, SvgXml, Text as SvgText } from "react-native-svg";
 import qrcode from "qrcode-generator";
 import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileSearch, FileText, FlaskConical, FolderClock, FolderOpen, Globe, MapPin,
   Navigation, Play, BoomBox, Radio, RadioTower, RefreshCw, Settings as SettingsIcon, Square, Usb, type LucideIcon,
@@ -38,7 +38,7 @@ import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
 import { countryStatus, fitExtraFields, formatFieldFrequencies, frameBadgeFontSize, frameDetailType, frameSummary,
-  frameTableFontSize, frameTableLayout, headerStatus, receivedTime } from "./frame-summary";
+  frameTableFontSize, frameTableLayout, headerStatus, receivedTime, signalBitStatus } from "./frame-summary";
 import type { Transport } from "./transport-types";
 import { AcquisitionSpinner, type CountdownStart } from "./AcquisitionSpinner";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema, type ReceptionPreferences } from "./reception-preferences";
@@ -408,7 +408,8 @@ function headerBadge(frame: Frame, compact = false) {
 const Badges = ({ children }: { children: ReactNode }) => <View style={s.badges}>{children}</View>;
 type SignalTrace = NonNullable<Frame["traces"]>["phase"];
 type SignalSeries = { trace: SignalTrace; scale: number; offset: number; color: string };
-type SignalBits = { start: number; samplesPerBit: number; hex: string; padding?: number };
+type SignalBits = { start: number; samplesPerBit: number; hex: string; padding?: number; frame: Frame };
+const signalBitColors = { corrected: "#ffcf4a", valid: "#005b2a", invalid: "#6e2222" };
 const minBitWidth = 16;
 const TraceContent = memo(function TraceContent({ series, start, end, pixelsPerSample, minimum, maximum, bits }: {
   series: SignalSeries[]; start: number; end: number; pixelsPerSample: number; minimum: number; maximum: number;
@@ -423,7 +424,7 @@ const TraceContent = memo(function TraceContent({ series, start, end, pixelsPerS
     const skip = n === 0 ? bits.padding ?? 0 : 0;
     const sample = bits.start + Math.max(0, n * 4 - (bits.padding ?? 0)) * samplesPerBit;
     const count = 4 - skip;
-    return sample + count * samplesPerBit > start && sample < end ? [{ hex, sample, skip, count }] : [];
+    return sample + count * samplesPerBit > start && sample < end ? [{ hex, sample, skip, count, digit: n }] : [];
   }) : [];
   const mid = y(minimum <= 0 && maximum >= 0 ? 0 : (minimum + maximum) / 2);
   return <>
@@ -436,14 +437,19 @@ const TraceContent = memo(function TraceContent({ series, start, end, pixelsPerS
           `${x(offset + (from + i) * step).toFixed(2)},${y(value).toFixed(2)}`).join(" ");
         return points ? <Polyline key={n} points={points} fill="none" stroke={color} strokeWidth={1} /> : null;
       })}
-      {labels.map(({ hex, sample, skip, count }) => {
+      {labels.map(({ hex, sample, skip, count, digit }) => {
         const left = x(sample), right = left + bitWidth * count, middle = (left + right) / 2;
         return <G key={sample}>
           {Array.from({ length: count }, (_, n) => {
             const center = left + (n + .5) * bitWidth;
-            return <SvgText key={n} x={center} y={153} textAnchor="middle" fill="#c6dddd" fontSize={12}>
-              {(parseInt(hex, 16) >> (3 - skip - n)) & 1}
-            </SvgText>;
+            const status = bits && signalBitStatus(bits.frame, digit * 4 + skip + n);
+            return <G key={n}>
+              {status && <Rect x={center - bitWidth / 2 + 1} y={140} width={bitWidth - 2} height={18}
+                fill={signalBitColors[status]} />}
+              <SvgText x={center} y={153} textAnchor="middle" fill={status === "corrected" ? "#101010" : "#c6dddd"} fontSize={12}>
+                {(parseInt(hex, 16) >> (3 - skip - n)) & 1}
+              </SvgText>
+            </G>;
           })}
           <Path d={`M${left + 1} 159 H${right - 1}`} stroke="#335555" />
           <SvgText x={middle} y={175} textAnchor="middle" fill="#00ffff" fontSize={12}>{hex}</SvgText>
@@ -501,9 +507,9 @@ function SignalPlots({ frame, children }: { frame: Frame; children: ReactNode })
   const duration = traces ? Math.max(traces.phase.count, fgb ? 0 : 4 * Math.max(traces.i.count, traces.q.count)) : 0;
   const bits = useMemo<SignalBits | undefined>(() => {
     if (frame.generation === 1) return frame.fgbBitStartSample === undefined ? undefined :
-      { start: frame.fgbBitStartSample, samplesPerBit: 18, hex: frame.rawHex };
+      { start: frame.fgbBitStartSample, samplesPerBit: 18, hex: frame.rawHex, frame };
     // The first hex digit includes two non-transmitted bits (one marks self-test).
-    return { start: 100, samplesPerBit: 2, padding: 2, hex: (parseInt(frame.rawHex[0], 16) & 3).toString(16) + frame.rawHex.slice(1) };
+    return { start: 100, samplesPerBit: 2, padding: 2, hex: (parseInt(frame.rawHex[0], 16) & 3).toString(16) + frame.rawHex.slice(1), frame };
   }, [frame]);
   const phaseSeries = useMemo<SignalSeries[]>(() => traces ? [{ trace: traces.phase, scale: 1, offset: .5, color: "#99ec80" }] : [], [traces]);
   const iqSeries = useMemo<SignalSeries[]>(() => traces ? [
@@ -578,6 +584,7 @@ function SignalPlots({ frame, children }: { frame: Frame; children: ReactNode })
     </View>
     {!hasTrace && <Text style={[s.empty, { padding: 25 }]}>No phase trace received.</Text>}
     {hasTrace && width > 0 && <View>
+      <Text style={[s.detail, { marginVertical: 4 }]}>Raw bits · yellow: corrected (incl. header) · BCH check bits: green OK / red FAIL / no fill if corrected</Text>
       {!fgb && <Trace title="Recovered I (green) / Q (red)" {...viewport} series={iqSeries} bits={bits} />}
       <Trace title="Recovered phase / PLL error" series={phaseSeries} {...viewport} bits={fgb ? bits : undefined} />
       <View {...gestures.panHandlers} testID="signal-gesture-surface" style={gestureStyle} />

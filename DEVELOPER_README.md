@@ -470,6 +470,11 @@ The SGB rejection limit is separate from the mathematical capacity of six correc
 The interface receives synchronized FGB frames even when BCH fails or the correction
 limit is exceeded. `Filter invalid frames` hides them and frames with an UNK country
 without deleting them. Missing country fields are not treated as UNK.
+An FGB ghost is rejected only when all applicable BCH checks fail, its carrier
+rotates coherently (at least 90%) more than 1 kHz from the candidate, and an overlapping
+valid FGB frame is within 4 kHz, with header starts within 250 ms and the measured
+carrier within 500 Hz of that neighbor. Only these suspects wait up to 500 ms
+for a valid neighbor; without one they are emitted, including at EOF.
 For SGB, `Show invalid / over-limit SGB BCH` allows these failures to be received.
 The CLI keeps its default behavior; `--show-fgb-bch-failures` includes
 FGB failures only.
@@ -548,6 +553,12 @@ Pinch or use `+` / `-` to zoom, then drag horizontally
 to browse the trace and its time scale. At sufficient zoom, raw bits and hexadecimal data are displayed
 below the FGB phase or SGB I/Q. For SGB, I (green) and Q (red) are overlaid
 across the full second above the phase; both plots remain aligned.
+Yellow marks raw-to-corrected bit changes, including accepted FGB header mismatches
+against the normal/self-test sync word (stored hexadecimal words are unchanged).
+Only BCH check bits have green/red backgrounds for OK/FAIL: FGB bits 86-106
+and, when applicable, 133-144; SGB's final 48 transmitted bits.
+A BCH with corrections has no check-region background, except changed bits remain yellow.
+Other bits and SGB hex padding have no background.
 Both tables virtualize their rows to avoid mounting the entire history
 and display
 the local reception timestamp; source time remains available in the details.

@@ -22,6 +22,7 @@
 #include "frontend_mixer.hpp"
 #include "candidate_activity.hpp"
 #include "fgb_candidates.hpp"
+#include "fgb_frame_gate.hpp"
 #include "dsp_tables.hpp"
 
 #include <fftw3.h>
@@ -195,6 +196,12 @@ public:
     double frequency() const { return frequency_; }
     float level_dbfs() const { return level_dbfs_; }
     float above_noise_db() const { return above_noise_db_; }
+    std::optional<double> foreign_carrier(const Frame& frame) const {
+        if (frame.bch_valid[0] || (frame.bch_count == 2 && frame.bch_valid[1])) return {};
+        const auto offset = fgb_foreign_carrier(std::span(carrier_).first(count_),
+            std::size_t(frame.fgb_bit_start_sample), frame.raw_bits.size());
+        return offset ? std::optional(frequency_ + *offset) : std::nullopt;
+    }
     bool broadband() const { return broadband_; }
     bool replaceable(std::uint64_t sample) const {
         return active() && !strong_ && sample >= start_ && sample - start_ <= 230400 / 10;
@@ -552,7 +559,7 @@ private:
 class FgbDecoder {
 public:
     FgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
-        : settings(configuration), diagnostics(counters), fft(2048),
+        : settings(configuration), diagnostics(counters), fft(2048), frame_gate(settings),
           channels{FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
                    FgbChannel(settings, diagnostics), FgbChannel(settings, diagnostics),
@@ -572,7 +579,7 @@ public:
         average.fill(0);
         available = 0;
         base = 0;
-        recent.clear();
+        frame_gate.reset();
         for (auto& channel : channels) channel.reset();
     }
     void process(std::span<const Sample> block, std::vector<Frame>& frames) {
@@ -653,31 +660,26 @@ public:
         for (auto& channel : active_channels) {
             auto frame = channel.process(block);
             if (!frame) continue;
-            // Several channels can lock on the same burst (spurs); keep only the first decode.
-            const bool duplicate = std::any_of(recent.begin(), recent.end(), [&](const auto& previous) {
-                return previous.second == frame->corrected_bits &&
-                    std::abs(previous.first - frame->time_seconds) < 0.5;
-            });
-            if (duplicate) continue;
-            std::erase_if(recent, [&](const auto& previous) { return frame->time_seconds - previous.first >= 0.5; });
-            recent.emplace_back(frame->time_seconds, frame->corrected_bits);
-            frames.push_back(std::move(*frame));
+            const auto foreign = channel.foreign_carrier(*frame);
+            frame_gate.accept(std::move(*frame), foreign, base, frames);
         }
+        frame_gate.advance(base, frames);
         for (std::size_t n = 0; n < channels.size(); ++n)
             diagnostics.fgb_channels[n] = {channels[n].active(), channels[n].frequency(),
                 channels[n].level_dbfs(), channels[n].above_noise_db()};
         base += 1600;
     }
+    void finish(std::vector<Frame>& frames) { frame_gate.finish(frames); }
 private:
     const DecoderSettings& settings;
     DecodeDiagnostics& diagnostics;
     Fft fft;
+    FgbFrameGate frame_gate;
     std::array<float, 2048> average{};
     std::array<float, 2048> power{};
     std::array<float, 2048> difference{};
     std::array<float, 2048> window{};
     std::array<FgbChannel, fgb_channel_count> channels;
-    std::vector<std::pair<double, Bits>> recent;
     std::array<Sample, 2848> spectrum_buffer{};
     std::size_t available{};
     std::uint64_t base{};
@@ -689,6 +691,7 @@ std::vector<Frame> decode_fgb(std::span<const Sample> input, const DecoderSettin
     std::vector<Frame> frames;
     for (std::size_t base = 0; base + 1600 <= input.size(); base += 1600)
         decoder.process(input.subspan(base, 1600), frames);
+    decoder.finish(frames);
     return frames;
 }
 
@@ -1120,6 +1123,7 @@ void StreamDecoder::finish(std::vector<Frame>& output) {
         state.resampler.finish([&](Sample value) { state.common(value, output); });
         if (state.settings.sgb)
             while (state.sgb_block + 76800 <= state.sgb_received) state.acquire(output);
+        state.fgb.finish(output);
         state.finished = true;
         state.adjust(output, begin);
     } catch (...) {

@@ -22,6 +22,7 @@
 #include "frontend_mixer.hpp"
 #include "candidate_activity.hpp"
 #include "fgb_candidates.hpp"
+#include "fgb_frame_gate.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -44,6 +45,84 @@ void require_invalid(Action action) {
     try { action(); }
     catch (const std::invalid_argument&) { return; }
     throw std::runtime_error("Invalid decoder configuration was accepted");
+}
+
+void fgb_ghost_filter() {
+    const auto carrier = [](double offset) {
+        std::vector<cospas::Sample> values(144 * 18);
+        for (std::size_t n = 0; n < values.size(); ++n) {
+            const double data = ((n / 18) % 3 == 0 ? 1.1 : -1.1) * (n % 18 < 9 ? 1 : -1);
+            values[n] = std::polar(1.0f, float(2 * std::numbers::pi * offset * double(n) / 7200 + data));
+        }
+        return values;
+    };
+    for (const double offset : {-2800.0, 1000.1, 2800.0}) {
+        const auto measured = cospas::fgb_foreign_carrier(carrier(offset), 0, 144);
+        require(measured && std::abs(*measured - offset) < .01, "Foreign carrier measurement included Manchester data phase");
+    }
+    for (const double offset : {-999.9, 0.0, 999.9})
+        require(!cospas::fgb_foreign_carrier(carrier(offset), 0, 144), "A centered real carrier qualified as a ghost");
+    auto incoherent = carrier(2800);
+    for (std::size_t n = 0; n < incoherent.size(); ++n)
+        incoherent[n] *= std::polar(1.0f, float(n * n));
+    require(!cospas::fgb_foreign_carrier(incoherent, 0, 144), "Incoherent noise qualified as a foreign carrier");
+
+    cospas::DecoderSettings settings;
+    cospas::Frame real;
+    real.generation = 1;
+    real.frequency_offset_hz = -27900;
+    real.fgb_bit_start_sample = 864;
+    real.raw_bits = real.corrected_bits = bits("FFFE2FCE3000000000000DBD0E4033808363", 144);
+    real.bch_valid = {true, true};
+    auto suspect = real;
+    suspect.time_seconds = .16;
+    suspect.frequency_offset_hz = -31050;
+    suspect.raw_bits = suspect.corrected_bits = bits("FFFA3FC0CD8CC3F823E6A7EDBC1D45BC9365", 144);
+    suspect.bch_valid = {false, false};
+    suspect.bch_count = 2;
+    for (const bool suspect_first : {false, true}) {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        if (suspect_first) gate.accept(suspect, -28202, 160000, output);
+        gate.accept(real, {}, 196800, output);
+        if (!suspect_first) gate.accept(suspect, -28202, 196800, output);
+        gate.advance(400000, output);
+        gate.finish(output);
+        require(output.size() == 1 && output[0].raw_bits == real.raw_bits,
+                "A coincident valid neighbor did not remove the ghost in both completion orders");
+    }
+    for (const int variation : {0, 1, 2, 3}) {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto neighbor = real;
+        if (variation == 0) neighbor.time_seconds = 1;
+        if (variation == 1) neighbor.frequency_offset_hz = -20000;
+        if (variation == 2) neighbor.frequency_offset_hz = -27000;
+        if (variation == 3) neighbor.bch_valid = {false, false};
+        gate.accept(neighbor, {}, 0, output);
+        gate.accept(suspect, -28202, 0, output);
+        gate.advance(115199, output);
+        require(output.size() == 1, "A suspect without a matching neighbor was released before its bounded wait");
+        gate.advance(115200, output);
+        require(output.size() == 2 && output.back().raw_bits == suspect.raw_bits,
+                "A noncoincident, distant, differently centered or invalid neighbor hid a real failure");
+    }
+    {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        gate.accept(real, {}, 0, output);
+        gate.accept(suspect, {}, 0, output);
+        auto partial = suspect;
+        partial.corrected_bits[30] ^= 1;
+        partial.bch_valid[1] = true;
+        gate.accept(partial, -28202, 0, output);
+        require(output.size() == 3, "A valid neighbor hid a centered invalid frame or a partially valid frame");
+        gate.reset();
+        output.clear();
+        gate.accept(suspect, -28202, 0, output);
+        gate.finish(output);
+        require(output.size() == 1, "EOF or reset lost an unconfirmed suspect");
+    }
 }
 
 void fgb_candidate_admission() {
@@ -192,6 +271,7 @@ void sgb_polarity_reconstruction() {
 
 int main() {
     try {
+        fgb_ghost_filter();
         fgb_candidate_admission();
         fgb_capacity_peaks();
         sgb_polarity_reconstruction();

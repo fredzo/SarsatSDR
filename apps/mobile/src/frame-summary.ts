@@ -59,6 +59,21 @@ export function headerStatus(frame: Frame, compact = false) {
   return { text: compact ? `H${frame.headerErrors}` : description, accessibilityLabel: description, tone: "corrected" } as const;
 }
 
+export function signalBitStatus(frame: Frame, index: number): "corrected" | "valid" | "invalid" | undefined {
+  if (index < (frame.generation === 1 ? 0 : 2) || index >= frame.rawHex.length * 4) return undefined;
+  const digit = Math.floor(index / 4), mask = 1 << (3 - index % 4);
+  // Accepted FGB header mismatches are not rewritten in correctedHex.
+  const corrected = frame.generation === 1 && index < 24
+    ? (frame.mode === "self_test" ? "FFFED0" : "FFFE2F")[digit] : frame.correctedHex[digit];
+  if ((parseInt(frame.rawHex[digit], 16) ^ parseInt(corrected, 16)) & mask) return "corrected";
+  const n = frame.generation === 2 ? index >= 204 ? 0 : -1
+    : index >= 85 && index < 106 ? 0 : index >= 132 && index < 144 && frame.bch.length === 2 ? 1 : -1;
+  if (n < 0) return undefined;
+  const bch = frame.bch[n];
+  if (bch.correctedErrors !== null && bch.correctedErrors > 0) return undefined;
+  return bch.valid ? "valid" : "invalid";
+}
+
 export function formatFieldFrequencies(value: string) {
   return value.replace(/\b(\d+(?:\.\d+)?)\s*(GHz|MHz|kHz|Hz)\b/g,
     (_, frequency: string, unit: string) => `${Number(frequency).toFixed(3)} ${unit}`);
