@@ -526,6 +526,16 @@ open for the native session. Incremental input uses `WavReader`; explicit DC rem
 makes a cancellable, bounded-memory first pass. The compact cyan dot-matrix Player timestamp
 shows playback source time excluding preroll, or the recorder's written sample count.
 During preroll it shows negative remaining time in pale yellow.
+The WAV slider seeks by sample; active seeks restart the decoder, while STOP preserves
+position for PLAY and a second STOP resets it. PLAY after EOF restarts at zero with
+the configured preroll. DC preparation sums PCM integers directly, retaining the
+exact mean without converting every sample to complex float. The native process
+caches one mean, keyed by file identity, size, modification and change timestamps;
+reopened Android content descriptors for the unchanged file reuse it. Cancellation
+never populates the cache, and changes during preparation are reported as errors.
+Seek before a burst to include its preamble.
+Resumes away from zero and active seeks omit noise preroll. Dragging previews the
+target in the timestamp without interrupting playback until release.
 Decoder fields and profile summaries use shortest float32-equivalent decimals;
 the native settings command resets stream formatting between embedded sessions.
 Preroll repeats the first 200 milliseconds of the WAV, which may already
@@ -628,7 +638,12 @@ guarantee of recovering every weak signal under an interferer or RF clipping.
 FGB capacity rejections require a missed eligible candidate at least 15 dB above
 the mean local spectral power at offsets +/-9..24 FFT bins (excluding the main
 lobe), in addition to the normal temporal-rise threshold. Weak or diffuse
-rejections do not light FGB CLP; candidate admission and SGB CLP are unchanged.
+rejections do not light FGB CLP; SGB CLP is unchanged.
+A weak FGB candidate never observed as strong can yield during its first 100 ms
+to a strong peak within its frequency reservation, outside the main lobe and
+at least 6 dB above its current bin. Other reservations and PRE exclusions still
+apply; the same decoder slot is reused. Strong candidates are never replaced.
+See [early weak candidate](samples/mobile-fgb-early-candidate.md).
 Normal FGB synchronization still completes at 3900 discriminator samples. If it
 fails, only a candidate observed at least 15 dB above its local spectral floor
 can try one late-header recovery. Peak quality is monitored within +/-4 FFT bins
@@ -697,13 +712,13 @@ npm run ui:test
 npm run ui:build
 ```
 
-The nineteen validated captures are checked in batch, incremental, and worker modes against
+The twenty validated captures are checked in batch, incremental, and worker modes against
 documented expectations: protected words, corrections, and the absence of
 additional distinct frames. BCH-2 values documented as invalid are reported;
 expected values are never injected into the engine.
 Additional tests cover the C contract, I/Q format equivalence, NCO continuity,
 RTL registers, PLL, reconnection, USB errors, worker saturation, and shutdown.
-UI tests include all nineteen validated real-time playbacks through JSONL, including
+UI tests include all twenty validated real-time playbacks through JSONL, including
 the exact received/corrected real-fgb word with zero header/BCH corrections.
 Acquisition tests also cover bounded late-header recovery, local spectral masking,
 disabled/damaged headers, short frames, immediate BCH rejection, trace alignment,

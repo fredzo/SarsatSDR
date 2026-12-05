@@ -131,9 +131,16 @@ void fgb_capacity_peaks() {
             "Weak local peaks must remain eligible for normal acquisition");
     require(candidates.select(occupied, true, true).rise < settings.fgb_over_peak_db,
             "A weak rejected peak qualified for CLP or an occupied carrier was counted twice");
+    require(candidates.select({}, false, true, 1351, 1449).bin == 1400 &&
+            candidates.select({}, false, true, 951, 1049).rise < settings.fgb_over_peak_db,
+            "Nearby replacement selected a distant carrier or a weak peak");
+    require(candidates.select(occupied, false, true, 1351, 1449).rise < settings.fgb_over_peak_db,
+            "Nearby replacement bypassed another carrier's reservation");
     settings.fgb_excluded_bands.push_back({strong.frequency(), 1000});
     require(cospas::FgbCandidates(power, rise, settings).select({}, true, true).rise < settings.fgb_over_peak_db,
             "A strong PRE-excluded peak qualified for CLP");
+    require(cospas::FgbCandidates(power, rise, settings).select({}, false, true, 1351, 1449).rise < settings.fgb_over_peak_db,
+            "Nearby replacement bypassed a PRE exclusion");
     settings.fgb_excluded_bands.clear();
     power.fill(0);
     rise.fill(0);

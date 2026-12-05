@@ -434,19 +434,28 @@ the same screen provides recording controls.
 <li><strong>Validated capture profile.</strong> Uses the tested decoder, DC-removal, and preroll settings for a known capture, without overwriting live radio settings. If no profile exists, use manual mode.</li>
 <li><strong>Explicit DC removal.</strong> Removes the mean I/Q offset before decoding. It is editable in manual mode; a validated profile determines it otherwise.</li>
 <li><strong>Noise preroll.</strong> Prepares decoder state before processing the capture. The engine repeats an initial portion of the WAV; reported frame times exclude this prefix. A profile controls the configured value when enabled. During playback this field counts down the remaining preroll milliseconds from the engine's processed samples, then stays at zero. The configured value returns when playback stops.</li>
-<li><strong>PLAY / STOP.</strong> PLAY starts playback and becomes PREROLL while the prefix is processed, then PLAYING when the capture begins. Without a preroll it becomes PLAYING directly. STOP ends either phase; there is no pause or seek control.</li>
+<li><strong>PLAY / STOP.</strong> PLAY starts or resumes playback and becomes PREROLL while the prefix is processed, then PLAYING when the capture begins. After reaching the end, PLAY restarts from the beginning with the configured preroll. STOP preserves the position; press STOP again while stopped to return to the beginning.</li>
 <li><strong>Active profile summary.</strong> Shows which generations and relevant FGB parameters the selected profile will use. Manual mode instead uses the decoder settings from Settings.</li>
-<li><strong>Progress bar.</strong> Shows progress through the capture. It is an indicator, not a seek slider.</li>
+<li><strong>Progress bar.</strong> Drag the cursor to change playback position, whether stopped or playing. Seeking during playback restarts the decoder at the selected position.</li>
 </ol>
 </td>
 </tr>
 </table>
 
+The timestamp previews the cursor position while dragging; playback continues
+until release. Resuming away from zero or seeking skips noise preroll.
+Starting again from zero uses the configured preroll.
+
 Supported files contain **stereo I/Q**, not ordinary microphone audio:
 8-bit PCM, 16-bit PCM, or 32-bit floating-point WAV. Playback reads bounded blocks,
 including captures near the 4 GiB limit. Android opens the selected file directly
 without copying it into the app cache. Explicit DC removal makes a bounded-memory
-preparation pass over the file, so preparing a large capture can take longer.
+preparation pass over the file on its first playback, so preparing a large
+capture can take longer. The exact mean is cached for the most recently prepared,
+unchanged file while the native engine process remains alive; resumes and seeks
+reuse it. Changing that file or preparing another file requires a new pass.
+A burst already underway at the selected position may
+not decode; seek earlier to include its preamble.
 
 The compact cyan dot-matrix display below PLAY/STOP shows source time as
 **HH:MM:SS.mmm**, excluding noise preroll. During recording it counts the I/Q

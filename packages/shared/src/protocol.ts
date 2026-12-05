@@ -96,6 +96,7 @@ export type AcquisitionChannel = z.infer<typeof acquisitionChannelSchema>;
 export const nativeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("session"), source: z.enum(["rtl", "sample"]), sampleRateHz: finite.positive(),
     centerHz: finite, durationSeconds: finite.nonnegative().nullable(), noisePrerollMs: finite.optional(),
+    startSeconds: finite.nonnegative().optional(),
     label: z.string().optional(), startedAt: z.iso.datetime().optional() }),
   z.object({ type: z.literal("spectrum"), timeSeconds: finite, startHz: finite, binWidthHz: finite.positive(),
     displayOffsetDb: finite, fullBandwidthDbm: finite.nullable(), dbfs: z.array(finite.nullable()).length(1024) }),
@@ -127,6 +128,7 @@ export type SpectrumEvent = Extract<ServerEvent, { type: "spectrum" }>;
 
 const centerFrequencyHz = z.number().int().min(100000000).max(999000000);
 export const retuneSchema = z.object({ type: z.literal("retune"), centerHz: centerFrequencyHz });
+export const seekSchema = z.object({ type: z.literal("seek"), seconds: finite.nonnegative() });
 export const startSchema = z.object({
   type: z.literal("start"), source: z.enum(["rtl", "sample"]),
   centerHz: centerFrequencyHz,
@@ -134,10 +136,11 @@ export const startSchema = z.object({
   bus: z.number().int().min(0).max(255).optional(), address: z.number().int().min(0).max(255).optional(),
   sample: z.string().max(128).optional(),
   removeDc: z.boolean(), noisePrerollMs: z.number().int().min(0).max(10000),
+  startSeconds: finite.nonnegative().optional(),
   settings: settingsSchema,
   fgbFm: z.boolean().optional(),
 }).refine(s => (s.bus === undefined) === (s.address === undefined), "Bus and address must be specified together");
-export const commandSchema = z.union([startSchema, retuneSchema, z.object({ type: z.literal("stop") })]);
+export const commandSchema = z.union([startSchema, retuneSchema, seekSchema, z.object({ type: z.literal("stop") })]);
 export type StartCommand = z.infer<typeof startSchema>;
 
 export const infoSchema = z.object({

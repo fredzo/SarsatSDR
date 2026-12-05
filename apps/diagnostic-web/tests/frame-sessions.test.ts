@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { FrameSessions, formatSessionDate, localSessionDate, type SessionStorage } from "../../mobile/src/frame-sessions";
-import { playbackProgress, sourceTimestamp } from "../../mobile/src/playback-progress";
+import { playbackProgress, playbackStart, sourceTimestamp } from "../../mobile/src/playback-progress";
 
 const beforeMidnight = new Date(2026, 10, 25, 23, 59, 59);
 const afterMidnight = new Date(2026, 10, 26, 0, 0, 1);
@@ -69,6 +69,25 @@ test("Player preroll timestamp counts down negatively and reaches unsigned sourc
   assert.equal(sourceTimestamp(-progress(1.999).remainingMs / 1000), "-00:00:00.001");
   assert.equal(sourceTimestamp(-progress(2).remainingMs / 1000), "00:00:00.000");
   assert.equal(sourceTimestamp(progress(2.25).elapsedSeconds), "00:00:00.250");
+});
+
+test("Player progress after seek keeps source offset during and after preroll", () => {
+  assert.deepEqual(playbackProgress(921600, 921600, 2000, 459.25),
+    { remainingMs: 1000, elapsedSeconds: 459.25 });
+  assert.deepEqual(playbackProgress(921600 * 2.5, 921600, 2000, 459.25),
+    { remainingMs: 0, elapsedSeconds: 459.75 });
+});
+
+test("Player restarts at zero after EOF but preserves stopped positions", () => {
+  assert.equal(playbackStart(12, 12), 0);
+  const duration = 1120.4097222222222;
+  const progress = playbackProgress(1032569600 + 921600, 921600, 1000);
+  assert.equal(playbackStart(progress.elapsedSeconds, duration), 0);
+  assert.equal(playbackStart(duration - Number.EPSILON * duration, duration), 0);
+  assert.equal(playbackStart(duration - 1 / 921600, duration), duration - 1 / 921600);
+  assert.equal(playbackStart(5, 12), 5);
+  assert.equal(playbackStart(5, null), 5);
+  assert.equal(playbackStart(0, 12), 0);
 });
 
 test("Daily sessions pin acquisition day across midnight and restore today's frames before a new start", async () => {

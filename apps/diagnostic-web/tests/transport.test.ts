@@ -39,6 +39,89 @@ async function defaults() {
   return settingsSchema.parse(JSON.parse(result.stdout));
 }
 
+test("WAV seek restarts once at the latest position, and STOP cancels a pending restart", async () => {
+  const command = startSchema.parse({ type: "start", source: "sample", sample: "sgb.wav",
+    centerHz: 406050000, gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 2000, settings: await defaults() });
+  const events: ServerEvent[] = [];
+  const launches: { args: string[]; engine: EngineHandlers }[] = [];
+  let stops = 0;
+  const core = new SessionCore((args, engine) => {
+    launches.push({ args, engine });
+    return { stop() { stops++; }, kill() {} };
+  }, () => ["sgb.wav"], sample => sample, event => events.push(event));
+  const complete = JSON.stringify({ type: "complete", result: { frames: [],
+    diagnostics: { fgbMaxPeakDb: 0, fgbCandidates: 0, fgbMaxSyncVotes: 0,
+      sgbMaxDetectionLevel: 0, sgbCandidates: 0, sgbQualityRejections: 0, sgbBchRejections: 0 } } });
+  const session = JSON.stringify({ type: "session", source: "sample", sampleRateHz: 921600,
+    centerHz: 406050000, durationSeconds: 12 });
+  core.start(command);
+  const preroll = (args: string[]) => args[args.indexOf("--noise-preroll-ms") + 1];
+  assert.equal(preroll(launches[0].args), "2000");
+  assert.equal(preroll(argumentsFor({ ...command, startSeconds: 4 }, ["sgb.wav"], root)), "0");
+  assert.throws(() => core.seek(1), /active WAV session/);
+  launches[0].engine.line(session);
+  assert.throws(() => core.seek(12.1), /duration/);
+  core.seek(2); core.seek(5);
+  assert.equal(stops, 1);
+  launches[0].engine.line(complete); launches[0].engine.close(2);
+  assert.equal(launches.length, 2);
+  assert.deepEqual(launches[1].args.slice(-2), ["--start-seconds", "5"]);
+  assert.equal(preroll(launches[1].args), "0");
+  launches[1].engine.line(session);
+  core.seek(0);
+  launches[1].engine.line(complete); launches[1].engine.close(2);
+  assert.equal(launches.length, 3);
+  assert.equal(preroll(launches[2].args), "0");
+  launches[2].engine.line(session);
+  core.seek(10); core.stop();
+  assert.throws(() => core.seek(3), /active WAV session/);
+  launches[2].engine.line(complete); launches[2].engine.close(2);
+  assert.equal(launches.length, 3);
+  assert.equal(core.status, "idle");
+  assert.ok(events.every(event => event.type !== "error"));
+});
+
+test("WAV offsets preserve source timestamps and validate boundaries", async () => {
+  const sample = resolve(root, "samples", "fgb.wav");
+  const metadata = JSON.parse((await execute(executable, ["wav-info", "--input", sample])).stdout);
+  assert.equal(metadata.durationSeconds, 1.7175);
+  for (const offset of [0, .1, metadata.durationSeconds]) {
+    const args = ["decode", "--input", sample, "--events", "--fgb-only", "--noise-preroll-ms", "2000",
+      "--fgb-over-peak", "15", "--fgb-average", "0.02", "--start-seconds", String(offset)];
+    const result = await execute(executable, args, { maxBuffer: 8 * 1024 * 1024, timeout: 15000 }).catch(error => {
+      if (error.code === 2) return { stdout: String(error.stdout) };
+      throw error;
+    });
+    const events = result.stdout.trim().split(/\r?\n/).map(line => nativeEventSchema.parse(JSON.parse(line)));
+    const session = events.find(event => event.type === "session");
+    assert.equal(session?.startSeconds, offset);
+    assert.equal(session?.durationSeconds, metadata.durationSeconds);
+    const complete = events.find(event => event.type === "complete");
+    assert.equal(complete?.result.dspSamples, Math.round((metadata.durationSeconds - offset + 2) * 1536000));
+    const spectra = events.filter(event => event.type === "spectrum");
+    assert.ok(spectra.every(event => event.timeSeconds >= offset));
+    const frames = events.filter(event => event.type === "frame");
+    if (offset === metadata.durationSeconds) assert.equal(frames.length, 0);
+    else {
+      assert.equal(frames.length, 1);
+      assert.equal(frames[0].frame.correctedHex, "FFFED08E320000002B802C8C053698EC7F97");
+      assert.ok(Math.abs(frames[0].frame.timeSeconds - .382) < .02);
+    }
+  }
+  for (const offset of ["-1", "nan", "2"]) {
+    await assert.rejects(execute(executable, ["decode", "--input", sample, "--start-seconds", offset]));
+  }
+  for (const worker of [false, true]) {
+    const args = ["decode", "--input", sample, "--json", "--fgb-only", "--noise-preroll-ms", "2000",
+      "--fgb-over-peak", "15", "--fgb-average", "0.02", "--start-seconds", ".1"];
+    if (worker) args.push("--block-samples", "4093", "--worker-queue", "2");
+    const result = JSON.parse((await execute(executable, args, { maxBuffer: 8 * 1024 * 1024, timeout: 15000 })).stdout);
+    assert.equal(result.frames.length, 1);
+    assert.equal(result.frames[0].correctedHex, "FFFED08E320000002B802C8C053698EC7F97");
+    assert.ok(Math.abs(result.frames[0].timeSeconds - .382) < .02);
+  }
+});
+
 test("Recording limit keeps reception running, and cancelling WAV preparation closes cleanly", async () => {
   const settings = await defaults();
   const events: ServerEvent[] = [];
@@ -662,6 +745,12 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       assert.equal(frame.correctedHex, frame.rawHex);
       assert.equal(frame.headerErrors, 0);
       assert.deepEqual(frame.bch, [{ valid: true, correctedErrors: 0 }]);
+    }
+    if (sample === "mobile-fgb-early-candidate.wav") {
+      assert.equal(frames.length, 1);
+      assert.equal(frames[0].correctedHex, "FFFE2FCE3000000000000DBD0E4033808330");
+      assert.deepEqual(frames[0].bch, [{ valid: true, correctedErrors: 3 }]);
+      assert.ok(frames[0].timeSeconds > 8.3 && frames[0].timeSeconds < 8.5);
     }
     if (sample === "mobile-sgb-multiple-slips.wav" || sample === "mobile-sgb-fading-slips.wav") {
       assert.equal(frames.length, 1);

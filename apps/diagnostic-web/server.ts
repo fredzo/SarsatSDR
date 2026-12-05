@@ -54,6 +54,12 @@ const server = createServer(async (request, response) => {
       response.setHeader("Content-Type", "application/json");
       response.setHeader("Cache-Control", "no-store");
       response.end(JSON.stringify(await session.info()));
+    } else if ((request.url ?? "").startsWith("/api/capture-duration?")) {
+      const sample = new URL(request.url!, origin).searchParams.get("sample");
+      if (!sample || !samples.includes(sample)) { response.writeHead(404).end("Unknown capture"); return; }
+      response.setHeader("Content-Type", "application/json");
+      response.setHeader("Cache-Control", "no-store");
+      response.end(JSON.stringify({ durationSeconds: await session.captureDuration(sample) }));
     } else {
       const path = resolve(dist, "." + decodeURIComponent((request.url ?? "/").split("?")[0]));
       const base = dist;
@@ -92,6 +98,7 @@ sockets.on("connection", (client: WebSocket) => {
       const command = commandSchema.parse(JSON.parse(data.toString()));
       if (command.type === "stop") session.stop();
       else if (command.type === "retune") session.retune(command.centerHz);
+      else if (command.type === "seek") session.seek(command.seconds);
       else session.start(command);
     } catch (error) {
       send(client, { type: "error", message: error instanceof Error ? error.message : String(error) });

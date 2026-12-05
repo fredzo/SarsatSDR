@@ -21,6 +21,7 @@
 #include "telemetry.hpp"
 #include "dsp_tables.hpp"
 #include "iq_recording.hpp"
+#include "wav.hpp"
 
 #include <jni.h>
 
@@ -127,6 +128,22 @@ Java_expo_modules_sarsatnative_NativeEngine_run(JNIEnv* env, jobject, jobjectArr
 
 extern "C" JNIEXPORT void JNICALL Java_expo_modules_sarsatnative_NativeEngine_stop(JNIEnv*, jobject) {
     cospas::cli::set_stop_requested(true);
+}
+
+extern "C" JNIEXPORT jdouble JNICALL
+Java_expo_modules_sarsatnative_NativeEngine_wavDuration(JNIEnv* env, jobject, jstring path) {
+    const char* chars = env->GetStringUTFChars(path, nullptr);
+    if (!chars) return 0;
+    try {
+        const cospas::WavReader wav(chars);
+        const double seconds = double(wav.sample_count) / wav.sample_rate_hz;
+        env->ReleaseStringUTFChars(path, chars);
+        return seconds;
+    } catch (const std::exception& error) {
+        env->ReleaseStringUTFChars(path, chars);
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), error.what());
+        return 0;
+    }
 }
 
 extern "C" JNIEXPORT jintArray JNICALL Java_expo_modules_sarsatnative_NativeEngine_supportedIds(JNIEnv* env, jobject) {

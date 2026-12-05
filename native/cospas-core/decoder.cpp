@@ -196,6 +196,9 @@ public:
     float level_dbfs() const { return level_dbfs_; }
     float above_noise_db() const { return above_noise_db_; }
     bool broadband() const { return broadband_; }
+    bool replaceable(std::uint64_t sample) const {
+        return active() && !strong_ && sample >= start_ && sample - start_ <= 230400 / 10;
+    }
     void observe(const FgbCandidates& candidates) {
         if (strong_) return;
         // Temporal-rise ranking can select a bin on the carrier's main-lobe flank.
@@ -590,10 +593,28 @@ public:
                 difference[std::size_t(n)] = power[std::size_t(n)] - average[std::size_t(n)];
             }
             const FgbCandidates candidates(power, difference, settings);
+            for (auto& channel : active_channels) {
+                if (channel.active()) channel.observe(candidates);
+                if (!channel.replaceable(base)) continue;
+                std::array<FgbCandidates::Occupied, fgb_channel_count> others{};
+                std::size_t other_count = 0;
+                for (const auto& other : active_channels)
+                    if (&other != &channel && other.busy())
+                        others[other_count++] = {other.frequency(), other.broadband()};
+                const int bin = int(std::lround(channel.frequency() / FgbCandidates::bin_hz)) + 1023;
+                const auto peak = candidates.select(std::span(others).first(other_count), false, true, bin - 49, bin + 49);
+                if (peak.rise < settings.fgb_over_peak_db || std::abs(peak.bin - bin) < 9 ||
+                    power[std::size_t(peak.bin)] < power[std::size_t(bin)] + 6) continue;
+                channel.reset();
+                channel.start(peak.frequency(), base,
+                    power[std::size_t(peak.bin)] + 58 - float(20 * std::log10(2048 * .42)),
+                    peak.rise, peak.broadband);
+                channel.observe(candidates);
+                ++diagnostics.fgb_candidates;
+            }
             std::array<FgbCandidates::Occupied, fgb_channel_count> occupied{};
             std::size_t count = 0;
             for (auto& channel : active_channels) {
-                if (channel.active()) channel.observe(candidates);
                 if (channel.busy()) occupied[count++] = {channel.frequency(), channel.broadband()};
             }
             const auto initial_count = count;

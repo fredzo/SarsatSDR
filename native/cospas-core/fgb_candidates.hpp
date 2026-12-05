@@ -72,10 +72,11 @@ public:
 
     bool strong(int bin) const { return local_peak_db(bin) >= strong_peak_db; }
 
-    Peak select(std::span<const Occupied> occupied, bool congested, bool strong_only = false) const {
+    Peak select(std::span<const Occupied> occupied, bool congested, bool strong_only = false,
+                int begin = first, int end = last) const {
         Peak best;
         float best_score = -100;
-        for (int n = first; n <= last; ++n) {
+        for (int n = std::max(first, begin); n <= std::min(last, end); ++n) {
             const double frequency = (n - 1023) * bin_hz;
             if (std::any_of(settings_.fgb_excluded_bands.begin(), settings_.fgb_excluded_bands.end(),
                 [&](const auto& band) { return std::abs(frequency - band.offset_hz) <= band.deviation_hz; }))

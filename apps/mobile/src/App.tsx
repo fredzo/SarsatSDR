@@ -49,7 +49,7 @@ import { createFmAudio } from "./fm-audio";
 import { OfficialDecoder } from "./OfficialDecoder";
 import { FrameSessions, formatSessionDate, localSessionDate, sessionExport, type Entry, type FrameSession, type SessionSummary } from "./frame-sessions";
 import { createSessionStorage, saveJson } from "./session-storage";
-import { playbackProgress, sourceTimestamp } from "./playback-progress";
+import { playbackProgress, playbackStart, sourceTimestamp } from "./playback-progress";
 import appConfig from "../app.json";
 
 qrcode.stringToBytes = value => Array.from(
@@ -224,11 +224,13 @@ function PlayerTimestamp({ seconds, recording, prerollMs }: { seconds: number; r
   </View>;
 }
 
-function CaptureProgress({ elapsed, current, duration, recording }: {
-  elapsed: number; current: number; duration: number | null; recording: boolean;
+function CaptureProgress({ current, duration, recording, seekable, preview, onPreview, onSeek }: {
+  current: number; duration: number | null; recording: boolean; seekable: boolean; onSeek: (seconds: number) => void;
+  preview: number | null; onPreview: (seconds: number | null) => void;
 }) {
   const movement = useRef(new Animated.Value(0)).current;
   const [width, setWidth] = useState(0);
+  useEffect(() => () => onPreview(null), [onPreview]);
   useEffect(() => {
     if (!recording || !width) return;
     const animation = Animated.loop(Animated.timing(movement, {
@@ -237,18 +239,24 @@ function CaptureProgress({ elapsed, current, duration, recording }: {
     animation.start();
     return () => { animation.stop(); movement.setValue(0); };
   }, [recording, width, movement]);
-  const end = duration ?? 1;
+  const shown = preview ?? current;
   return <View style={[s.row, { flexWrap: "nowrap", gap: 8, marginTop: 10 }]}>
-    <Text style={s.progressTime} numberOfLines={1} accessibilityLabel={`Current source time ${sourceTimestamp(current, "minutes")}`}>
-      {sourceTimestamp(current, "minutes")}</Text>
-    <View accessibilityLabel={recording ? "I/Q recording in progress" : "Capture progress"} accessibilityRole="progressbar"
+    <Text style={s.progressTime} numberOfLines={1} accessibilityLabel={`Current source time ${sourceTimestamp(shown, "minutes")}`}>
+      {sourceTimestamp(shown, "minutes")}</Text>
+    {duration !== null && !recording ? <Slider accessibilityLabel="Capture position"
+      style={[s.fill, { height: 32 }]} minimumValue={0} maximumValue={Math.max(duration, .001)}
+      value={Math.min(duration, shown)} disabled={!seekable || duration === 0}
+      minimumTrackTintColor="#3fe6e6" maximumTrackTintColor="#244444" thumbTintColor="#3fe6e6"
+      onSlidingStart={onPreview} onValueChange={onPreview}
+      onSlidingComplete={value => { onPreview(null); onSeek(Math.min(duration, Math.max(0, value))); }} />
+      : <View accessibilityLabel={recording ? "I/Q recording in progress" : "Capture progress"} accessibilityRole="progressbar"
       style={[s.progress, s.fill, { marginTop: 0 }, recording && { backgroundColor: "#4a1616" }]}
       onLayout={event => setWidth(event.nativeEvent.layout.width)}>
     {recording
       ? <Animated.View style={[s.progressBar, { backgroundColor: "#ff4444", width: width / 4,
           transform: [{ translateX: movement.interpolate({ inputRange: [0, 1], outputRange: [-width / 4, width] }) }] }]} />
-      : <View style={[s.progressBar, { width: `${end > 0 ? Math.min(100, Math.min(elapsed, end) / end * 100) : 0}%` }]} />}
-    </View>
+      : null}
+    </View>}
     <Text style={[s.progressTime, { textAlign: "right" }]} numberOfLines={1}
       accessibilityLabel={duration === null ? "Capture duration unknown" : `End source time ${sourceTimestamp(duration, "minutes")}`}>
       {duration === null ? "--:--" : sourceTimestamp(duration, "minutes")}</Text>
@@ -957,12 +965,27 @@ export default function App() {
   const previousFgbCandidates = useRef(0);
   const [metrics, setMetrics] = useState<{ samples: number; diagnostics: Diagnostics; gainIndex?: number; clippedSamples?: number;
     recordingSamples?: number } | null>(null);
-  const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number } | null>(null);
+  const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number; startSeconds?: number } | null>(null);
+  const [captureDuration, setCaptureDuration] = useState<number | null>(null);
+  const [playerPosition, setPlayerPosition] = useState(0);
+  const [playerSeekPreview, setPlayerSeekPreview] = useState<number | null>(null);
+  const [captureRevision, setCaptureRevision] = useState(0);
+  const pendingSeek = useRef(false);
   const [epoch, setEpoch] = useState(0);
   const [receiverHeight, setReceiverHeight] = useState(0);
   const [device, setDevice] = useState("");
   const [transport, setTransport] = useState<Transport | null>(null);
   const [frameSource] = useState({ label: null as string | null, centerHz: 406050000 });
+  useEffect(() => {
+    let active = true;
+    setCaptureDuration(null);
+    setPlayerPosition(0);
+    setPlayerSeekPreview(null);
+    if (transport && sample) void transport.captureDuration(sample).then(duration => {
+      if (active) setCaptureDuration(duration);
+    }).catch(reason => { if (active) setError(`Could not read capture: ${String(reason)}`); });
+    return () => { active = false; };
+  }, [transport, sample, captureRevision]);
 
   async function refresh(target = transport) {
     if (!target) return;
@@ -995,9 +1018,13 @@ export default function App() {
           if (message.status === "running" || message.status === "idle") receiverActionPending.current = false;
           setStatus(message.status);
           if (message.status !== "running") setCountdownStart(null);
-          if (message.status === "idle") { history.end(); setChannels([]); setSgbDetections(0); setFgbDetections(0); }
+          if (message.status === "idle") {
+            pendingSeek.current = false;
+            history.end(); setChannels([]); setSgbDetections(0); setFgbDetections(0);
+          }
         }
         else if (message.type === "error") {
+          pendingSeek.current = false;
           if (receiverActionPending.current && !frameSource.label) { history.end(); setStatus("idle"); }
           receiverActionPending.current = false;
           setError(message.message);
@@ -1016,6 +1043,11 @@ export default function App() {
           previousSgbCandidates.current = 0;
           previousFgbCandidates.current = 0;
           capacityIndicators.current.beginSession();
+          if (message.source === "sample") {
+            pendingSeek.current = false;
+            setPlayerPosition(message.startSeconds ?? 0);
+            setCaptureDuration(message.durationSeconds);
+          }
           setSgbDetections(0);
           setFgbDetections(0);
           setSession(message); setLine(null); setChannels([]); setMetrics(null); setEpoch(value => value + 1);
@@ -1089,6 +1121,7 @@ export default function App() {
     const location = selectedDevice.split(":").map(Number);
     const parsed = startSchema.safeParse({ type: "start", source, centerHz: Math.round(center * 1e6),
       gainIndex: gain, agc, sample, removeDc, noisePrerollMs: preroll, fgbFm: receptionRef.current.fgbFm,
+      ...(source === "sample" ? { startSeconds: playbackStart(playerPosition, captureDuration) } : {}),
       ...(source === "sample" && useSampleProfile ? playback : {}),
       settings: { ...(source === "sample" && useSampleProfile ? playback?.settings : settings),
         fgbExcludedBands: receptionRef.current.fgbFrequencyFilters.filter(filter => filter.enabled && filter.preDecoder)
@@ -1105,6 +1138,7 @@ export default function App() {
       await history.begin();
       frameSource.label = null;
       setSelected(null);
+      if (source === "sample") setPlayerPosition(parsed.data.startSeconds ?? 0);
       setSession(null);
       setStatus("starting");
       setActiveFgbMaxCandidates(parsed.data.settings.fgbMaxCandidates);
@@ -1152,6 +1186,7 @@ export default function App() {
       if (!name) return;
       await refresh();
       replaceSaved({ sample: name, useSampleProfile: false });
+      setCaptureRevision(value => value + 1);
     } catch (reason) { setError(String(reason)); }
   }
   async function exportJson(date = history.current.date) {
@@ -1172,9 +1207,14 @@ export default function App() {
   const visibleEntries = useMemo(() => entries.filter(entry => !isFrameFiltered(entry.frame, reception)),
     [entries, reception.filterInvalid, reception.filterOrbitographic, reception.fgbFrequencyFilters]);
   const activeFrame = visibleEntries.find(entry => entry.id === selected) ?? visibleEntries.at(-1);
-  const progress = session ? playbackProgress(metrics?.samples ?? 0, session.sampleRateHz, session.noisePrerollMs ?? 0) : null;
+  const progress = session ? playbackProgress(metrics?.samples ?? 0, session.sampleRateHz,
+    session.noisePrerollMs ?? 0, session.startSeconds ?? 0) : null;
   const elapsed = progress?.elapsedSeconds ?? 0;
-  const playerSeconds = session?.source === "rtl" ? (metrics?.recordingSamples ?? 0) / session.sampleRateHz : elapsed;
+  useEffect(() => {
+    if (session?.source === "sample" && progress && !pendingSeek.current)
+      setPlayerPosition(progress.elapsedSeconds);
+  }, [session, metrics, status]);
+  const playerSeconds = session?.source === "rtl" && busy ? (metrics?.recordingSamples ?? 0) / session.sampleRateHz : playerPosition;
   const playbackActive = busy && session?.source === "sample";
   const prerollRemaining = playbackActive ? progress?.remainingMs ?? 0 : null;
   const d = metrics?.diagnostics;
@@ -1330,7 +1370,6 @@ export default function App() {
           <ScrollView ref={inputScroll} style={s.fill} contentContainerStyle={{ gap: 6 }} keyboardShouldPersistTaps="handled"
             scrollEventThrottle={16} onScroll={event => { inputScrollOffset.current = event.nativeEvent.contentOffset.y; }}
             onLayout={revealFocusedInput}>
-          <Text style={[s.h2, { marginBottom: 0 }]}>Player</Text>
             <Select narrow label="WAV capture" disabled={busy || !savedReady} value={sample} onChange={value => changeSaved("sample", value)}
               items={(info?.samples ?? []).map(name => ({ label: name, value: name }))} />
             {transport?.pickFile && <Button icon={FolderOpen} title="OPEN WAV…" disabled={busy} onPress={() => { void pick(); }} />}
@@ -1349,11 +1388,16 @@ export default function App() {
                 : <Button kind="primary" icon={Play} title={playbackActive ? prerollRemaining ? "PREROLL" : "PLAYING" : "PLAY"}
                     disabled={busy || historyPending || !historyReady || !connected || !info || !settings || !preferencesReady}
                     onPress={() => { void start("sample"); }} />}</View>
-              <View style={s.fill}><Button icon={Square} title="STOP" disabled={!busy || recordingPending}
-                onPress={() => { if (recordingFile) void changeRecording(false); else stop(); }} /></View>
+              <View style={s.fill}><Button icon={Square} title="STOP"
+                disabled={recordingPending || status === "stopping" || (!busy && playerPosition === 0)}
+                onPress={() => {
+                  if (recordingFile) void changeRecording(false);
+                  else if (busy) stop();
+                  else setPlayerPosition(0);
+                }} /></View>
             </View>
-          <PlayerTimestamp seconds={playerSeconds}
-            recording={!!recordingFile} prerollMs={prerollRemaining ?? 0} />
+          <PlayerTimestamp seconds={playerSeekPreview ?? playerSeconds}
+            recording={!!recordingFile} prerollMs={playerSeekPreview === null ? prerollRemaining ?? 0 : 0} />
           {rtlAcquisition ? <Text style={[s.p, recordingFile && { color: "#ff8484" }]}>
             {recordingFile ? `RECORDING\n${recordingFile}\nSTOP saves the WAV without stopping reception.`
               : lastRecording ? `Saved: ${lastRecording}` : "Stereo I/Q WAV · PCM 16-bit\nDownload/SarsatSDR"}
@@ -1372,7 +1416,16 @@ export default function App() {
           </ScrollView>
         </View>
       </View>
-      <CaptureProgress elapsed={elapsed} current={playerSeconds} duration={session?.durationSeconds ?? null} recording={!!recordingFile} />
+      <CaptureProgress current={playerSeconds} duration={rtlAcquisition ? null : captureDuration} recording={!!recordingFile}
+        preview={playerSeekPreview} onPreview={setPlayerSeekPreview}
+        seekable={connected && !rtlAcquisition && (status === "idle" || (status === "running" && session?.source === "sample"))}
+        onSeek={seconds => {
+          setPlayerPosition(seconds);
+          if (playbackActive) {
+            pendingSeek.current = true;
+            transport?.send({ type: "seek", seconds });
+          }
+        }} />
     </KeyboardAvoidingView>}
     {(tab === "Receiver" || tab === "Signal" || tab === "Settings") &&
     <KeyboardAvoidingView style={s.fill} enabled={tab === "Settings"} behavior={Platform.OS === "ios" ? "padding" : "height"}>

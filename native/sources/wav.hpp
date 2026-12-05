@@ -23,6 +23,7 @@
 #include <cospas/decoder.hpp>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 
 namespace cospas {
@@ -39,8 +40,11 @@ public:
     std::uint64_t sample_count{};
     std::optional<std::uint32_t> center_hz;
     std::size_t read_samples(std::span<Sample> output);
+    std::optional<std::complex<double>> dc_offset(const std::function<bool()>& cancelled = {});
+    void seek(std::uint64_t sample);
     void rewind();
 private:
+    std::filesystem::path path_;
     std::ifstream input_;
     std::uint16_t bits_{}, alignment_{};
     std::uint64_t data_offset_{}, remaining_{};

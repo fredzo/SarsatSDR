@@ -18,12 +18,16 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-export function playbackProgress(samples: number, sampleRateHz: number, prerollMs: number) {
+export function playbackProgress(samples: number, sampleRateHz: number, prerollMs: number, startSeconds = 0) {
   const processedMs = samples / sampleRateHz * 1000;
   return {
     remainingMs: Math.max(0, Math.ceil(prerollMs - processedMs)),
-    elapsedSeconds: Math.max(0, (processedMs - prerollMs) / 1000),
+    elapsedSeconds: startSeconds + Math.max(0, (processedMs - prerollMs) / 1000),
   };
+}
+
+export function playbackStart(position: number, duration: number | null) {
+  return duration !== null && position >= duration - Number.EPSILON * Math.max(1, duration) * 8 ? 0 : position;
 }
 
 export function sourceTimestamp(seconds: number, format: "full" | "minutes" = "full") {

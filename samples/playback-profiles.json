@@ -1,4 +1,9 @@
 {
+  "mobile-fgb-early-candidate.wav": {
+    "removeDc": true,
+    "noisePrerollMs": 1000,
+    "settings": { "fgb": true, "sgb": false }
+  },
   "mobile-fgb-miscorrection.wav": {
     "removeDc": false,
     "noisePrerollMs": 2000,

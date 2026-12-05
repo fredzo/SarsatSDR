@@ -50,7 +50,7 @@ void check(cs_status code, const cs_error& error) {
 }
 
 void collect_result(cs_result* decoded, cs_diagnostics& diagnostics, std::vector<cs_frame>& frames,
-                    double time_offset = 0) {
+                    double time_offset = 0, double source_offset = 0) {
     const std::unique_ptr<cs_result, decltype(&cs_result_destroy)> result(decoded, cs_result_destroy);
     cs_error error{};
     check(cs_result_get_diagnostics(result.get(), &diagnostics, sizeof(diagnostics), &error), error);
@@ -59,7 +59,10 @@ void collect_result(cs_result* decoded, cs_diagnostics& diagnostics, std::vector
         cs_frame frame{};
         check(cs_result_get_frame(result.get(), n, &frame, sizeof(frame), &error), error);
         frame.time_seconds -= time_offset;
-        if (frame.time_seconds >= 0) frames.push_back(frame);
+        if (frame.time_seconds >= 0) {
+            frame.time_seconds += source_offset;
+            frames.push_back(frame);
+        }
     }
 }
 
@@ -129,7 +132,7 @@ void write_frame(const cs_frame& frame, const cs_result* result = nullptr, std::
     std::cout << '}';
 }
 
-void emit_frames(const cs_result* result, double time_offset = 0) {
+void emit_frames(const cs_result* result, double time_offset = 0, double source_offset = 0) {
     cs_error error{};
     cs_diagnostics diagnostics{};
     check(cs_result_get_diagnostics(result, &diagnostics, sizeof(diagnostics), &error), error);
@@ -138,6 +141,7 @@ void emit_frames(const cs_result* result, double time_offset = 0) {
         check(cs_result_get_frame(result, n, &frame, sizeof(frame), &error), error);
         frame.time_seconds -= time_offset;
         if (frame.time_seconds < 0) continue;
+        frame.time_seconds += source_offset;
         std::cout << "{\"type\":\"frame\",\"frame\":";
         write_frame(frame, result, n);
         std::cout << "}\n" << std::flush;
@@ -288,6 +292,7 @@ constexpr std::string_view usage =
     "  --fgb-header-errors N   FGB 24-bit header bit errors allowed, 0..3 (default 2)\n"
     "  --prn-alignment N       0=Early, 1=Norm, 2=Late (default 2)\n"
     "  --noise-preroll-ms N    Explicit noise warmup, 0..10000 ms (default 0)\n"
+    "  --start-seconds N       Start at source time in seconds (default 0)\n"
     "  --block-samples N       Use incremental decoder with positive input block size\n"
     "  --worker-queue N        Decode on DSP thread with N input/output slots; requires --block-samples\n"
     "  --show-bch-failures     Include invalid words, with explicit BCH status\n"
@@ -655,6 +660,12 @@ int cospas_cli_run(int argc, char** argv) {
             std::cout << "]}\n";
             return 0;
         }
+        if (argc == 4 && std::string_view(argv[1]) == "wav-info" && std::string_view(argv[2]) == "--input") {
+            const cospas::WavReader wav(argv[3]);
+            std::cout << std::setprecision(17) << "{\"durationSeconds\":"
+                      << double(wav.sample_count) / wav.sample_rate_hz << "}\n";
+            return 0;
+        }
         std::filesystem::path input;
         cs_config settings{};
         cs_error error{};
@@ -663,6 +674,7 @@ int cospas_cli_run(int argc, char** argv) {
         bool remove_dc = false;
         bool events = false, realtime = false, control_stdin = false, fgb_fm = false;
         int noise_preroll_ms = 0;
+        double start_seconds = 0;
         std::size_t block_samples = 0;
         std::size_t worker_queue = 0;
         if (argc < 2 || std::string_view(argv[1]) != "decode")
@@ -678,6 +690,7 @@ int cospas_cli_run(int argc, char** argv) {
             else if (arg == "--verbose") verbose = true;
             else if (arg == "--remove-dc") remove_dc = true;
             else if (arg == "--noise-preroll-ms" && n + 1 < argc) noise_preroll_ms = number<int>(argv[++n], arg);
+            else if (arg == "--start-seconds" && n + 1 < argc) start_seconds = number<double>(argv[++n], arg);
             else if (arg == "--block-samples" && n + 1 < argc) {
                 block_samples = number<std::size_t>(argv[++n], arg);
                 if (!block_samples) throw std::invalid_argument("Stream block size must be positive");
@@ -704,26 +717,26 @@ int cospas_cli_run(int argc, char** argv) {
             throw std::invalid_argument("--fgb-fm requires a WAV sample rate of at least 48 kHz");
         cospas::cli::FgbFm fm(signal.sample_rate_hz);
         const auto original_samples = std::size_t(signal.sample_count);
+        const auto duration_seconds = double(original_samples) / signal.sample_rate_hz;
+        if (start_seconds < 0 || start_seconds > duration_seconds)
+            throw std::invalid_argument("Start time exceeds WAV duration");
+        const auto start_sample = start_seconds == duration_seconds ? original_samples
+            : std::min(original_samples, std::size_t(start_seconds * signal.sample_rate_hz));
+        const auto source_offset = double(start_sample) / signal.sample_rate_hz;
         const auto wav_center_hz = signal.center_hz.value_or(406050000);
         settings.center_frequency_hz = signal.center_hz.value_or(0);
         std::complex<double> dc_offset{};
-        std::vector<cospas::Sample> scratch(65536);
         if (remove_dc) {
-            if (!original_samples) throw std::invalid_argument("DC removal requires non-empty WAV input");
-            while (const auto count = signal.read_samples(scratch)) {
-                if (control_stdin && cospas::cli::stop_requested()) {
-                    cs_diagnostics cancelled{};
-                    std::cout << "{\"type\":\"complete\",\"result\":{\"cancelled\":true,\"dspSamples\":0,"
-                                 "\"frames\":[],\"diagnostics\":";
-                    write_diagnostics(cancelled);
-                    std::cout << "}}\n" << std::flush;
-                    return 2;
-                }
-                for (const auto sample : std::span(scratch).first(count))
-                    dc_offset += std::complex<double>(sample.real(), sample.imag());
+            const auto mean = signal.dc_offset([&] { return control_stdin && cospas::cli::stop_requested(); });
+            if (!mean) {
+                cs_diagnostics cancelled{};
+                std::cout << "{\"type\":\"complete\",\"result\":{\"cancelled\":true,\"dspSamples\":0,"
+                             "\"frames\":[],\"diagnostics\":";
+                write_diagnostics(cancelled);
+                std::cout << "}}\n" << std::flush;
+                return 2;
             }
-            dc_offset /= double(original_samples);
-            signal.rewind();
+            dc_offset = *mean;
         }
         const auto center = [&](std::span<cospas::Sample> samples) {
             if (!remove_dc) return;
@@ -745,7 +758,8 @@ int cospas_cli_run(int argc, char** argv) {
             center(prefix_samples);
             signal.rewind();
         }
-        const auto total_samples = original_samples + preroll_samples;
+        signal.seek(start_sample);
+        const auto total_samples = original_samples - start_sample + preroll_samples;
         std::size_t processed_samples = 0;
         std::size_t preroll_position = 0;
         const auto read_block = [&](std::span<cospas::Sample> output) {
@@ -764,19 +778,23 @@ int cospas_cli_run(int argc, char** argv) {
         if (events) {
             if (!block_samples) block_samples = signal.sample_rate_hz / (fine_audio_blocks ? 40 : 10);
             spectrum = std::make_unique<cospas::cli::Spectrum>(signal.sample_rate_hz, wav_center_hz,
-                [&](const auto& line, double time, float) { emit_spectrum(line, time - double(noise_preroll_ms) / 1000, 0,
-                    std::numeric_limits<float>::quiet_NaN(), wav_center_hz); }, wav_center_hz);
-            std::cout << "{\"type\":\"session\",\"source\":\"sample\",\"sampleRateHz\":" << signal.sample_rate_hz
+                [&](const auto& line, double time, float) {
+                    time -= double(noise_preroll_ms) / 1000;
+                    if (time > 0) emit_spectrum(line, time + source_offset, 0,
+                        std::numeric_limits<float>::quiet_NaN(), wav_center_hz);
+                }, wav_center_hz);
+            std::cout << std::setprecision(17) << "{\"type\":\"session\",\"source\":\"sample\",\"sampleRateHz\":" << signal.sample_rate_hz
                       << ",\"centerHz\":" << wav_center_hz << ",\"durationSeconds\":" << double(original_samples) / signal.sample_rate_hz
                       << ",\"noisePrerollMs\":" << noise_preroll_ms
+                      << ",\"startSeconds\":" << source_offset
                       << ",\"dcRemovalApplied\":" << (remove_dc ? "true" : "false") << "}\n" << std::flush;
         }
         const auto collect = [&](cs_result* decoded, bool acquisition_tick = true) {
             if (events) {
                 if (acquisition_tick) emit_acquisition(decoded);
-                emit_frames(decoded, double(noise_preroll_ms) / 1000);
+                emit_frames(decoded, double(noise_preroll_ms) / 1000, source_offset);
             }
-            collect_result(decoded, diagnostics, frames, double(noise_preroll_ms) / 1000);
+            collect_result(decoded, diagnostics, frames, double(noise_preroll_ms) / 1000, source_offset);
         };
         cs_result* decoded = nullptr;
         if (worker_queue) {

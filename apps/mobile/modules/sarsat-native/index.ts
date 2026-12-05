@@ -32,6 +32,7 @@ type SarsatNative = {
   devices(): { vendorId: number; productId: number; bus: number; address: number }[];
   settings(): Promise<string>;
   prepareSample(name: string): Promise<string>;
+  wavDuration(path: string): Promise<number>;
   start(args: string[]): Promise<void>;
   stop(): void;
   startRecording(): Promise<void>;

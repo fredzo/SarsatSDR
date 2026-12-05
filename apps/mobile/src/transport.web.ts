@@ -42,6 +42,15 @@ export function createTransport(handlers: TransportHandlers): Transport {
       if (!response.ok) throw new Error("Could not read native engine information. Check the build and DLLs.");
       return infoSchema.parse(data);
     },
+    async captureDuration(sample) {
+      const response = await fetch(`/api/capture-duration?sample=${encodeURIComponent(sample)}`);
+      if (!response.ok) throw new Error(`Could not read capture duration (${response.status})`);
+      const data: unknown = await response.json();
+      if (!data || typeof data !== "object" || !("durationSeconds" in data) ||
+          typeof data.durationSeconds !== "number" || !Number.isFinite(data.durationSeconds) || data.durationSeconds < 0)
+        throw new Error("Invalid capture duration");
+      return data.durationSeconds;
+    },
     send(command) {
       if (ws.readyState !== WebSocket.OPEN) { handlers.event({ type: "error", message: "Local server disconnected." }); return; }
       ws.send(JSON.stringify(command));

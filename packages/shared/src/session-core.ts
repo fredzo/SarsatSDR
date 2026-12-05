@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { nativeEventSchema, retuneSchema, type ServerEvent, type StartCommand } from "./protocol";
+import { nativeEventSchema, retuneSchema, seekSchema, type ServerEvent, type StartCommand } from "./protocol";
 
 export function argumentsFor(command: StartCommand, samples: string[], samplePath: (sample: string) => string): string[] {
   const s = command.settings;
@@ -56,7 +56,8 @@ export function argumentsFor(command: StartCommand, samples: string[], samplePat
     if (command.bus !== undefined) args.push("--bus", String(command.bus), "--address", String(command.address));
   } else {
     if (command.removeDc) args.push("--remove-dc");
-    args.push("--noise-preroll-ms", String(command.noisePrerollMs));
+    args.push("--noise-preroll-ms", String(command.startSeconds ? 0 : command.noisePrerollMs));
+    if (command.startSeconds) args.push("--start-seconds", String(command.startSeconds));
   }
   return args;
 }
@@ -78,7 +79,7 @@ export class SessionCore {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private command: StartCommand | null = null;
-  private pendingRetune: StartCommand | null = null;
+  private pendingRestart: StartCommand | null = null;
   private startedAt = "";
   constructor(private readonly launch: EngineLauncher, private readonly sampleList: () => string[],
     private readonly samplePath: (sample: string) => string, private readonly emit: (event: ServerEvent) => void) {}
@@ -127,10 +128,10 @@ export class SessionCore {
         this.timer = null;
         this.engine = null;
         const message = stderr.trim();
-        const retune = this.pendingRetune;
-        this.pendingRetune = null;
-        if (retune && terminal && (code === 0 || code === 2)) {
-          this.start(retune, startedAt);
+        const restart = this.pendingRestart;
+        this.pendingRestart = null;
+        if (restart && terminal && (code === 0 || code === 2)) {
+          this.start(restart, startedAt);
           return;
         }
         if (this.status !== "stopping" && command.source === "rtl" &&
@@ -154,7 +155,7 @@ export class SessionCore {
     });
   }
   stop() {
-    this.pendingRetune = null;
+    this.pendingRestart = null;
     this.requestStop();
   }
   retune(centerHz: number) {
@@ -163,7 +164,17 @@ export class SessionCore {
       throw new Error("Retuning requires an active RTL-SDR session");
     const command = { ...this.command, centerHz };
     if (this.retry) { const startedAt = this.startedAt; this.stop(); this.start(command, startedAt); return; }
-    this.pendingRetune = command;
+    this.pendingRestart = command;
+    this.requestStop();
+  }
+  seek(seconds: number) {
+    seekSchema.parse({ type: "seek", seconds });
+    if (!this.command || this.command.source !== "sample" || !this.lastSession ||
+        (this.status !== "running" && !(this.status === "stopping" && this.pendingRestart)))
+      throw new Error("Seeking requires an active WAV session");
+    if (this.lastSession?.durationSeconds != null && seconds > this.lastSession.durationSeconds)
+      throw new Error("Seek exceeds capture duration");
+    this.pendingRestart = { ...this.command, startSeconds: seconds, noisePrerollMs: 0 };
     this.requestStop();
   }
   private requestStop() {

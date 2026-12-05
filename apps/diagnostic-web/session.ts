@@ -61,4 +61,15 @@ export class Session extends SessionCore {
       devices: infoSchema.shape.devices.parse(JSON.parse(devices.stdout).devices), samples: this.samples, status: this.status,
       sampleProfiles: playbackProfilesSchema.parse(JSON.parse(profiles)) };
   }
+
+  async captureDuration(sample: string) {
+    if (!this.samples.includes(sample)) throw new Error("Unknown capture");
+    const result = await execute(this.executable, ["wav-info", "--input", join(this.root, "samples", sample)],
+      { cwd: this.root, windowsHide: true, timeout: 10000 });
+    const value: unknown = JSON.parse(result.stdout);
+    if (!value || typeof value !== "object" || !("durationSeconds" in value) ||
+        typeof value.durationSeconds !== "number" || !Number.isFinite(value.durationSeconds) || value.durationSeconds < 0)
+      throw new Error("Invalid WAV duration from native engine");
+    return value.durationSeconds;
+  }
 }

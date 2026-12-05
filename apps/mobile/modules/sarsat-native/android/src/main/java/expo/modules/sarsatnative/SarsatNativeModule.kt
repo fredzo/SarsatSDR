@@ -256,6 +256,21 @@ class SarsatNativeModule : Module() {
       }
     }
 
+    AsyncFunction("wavDuration") { input: String, promise: Promise ->
+      thread {
+        try {
+          val duration = if (input.startsWith("content://")) {
+            val descriptor = context.contentResolver.openFileDescriptor(Uri.parse(input), "r")
+              ?: throw IllegalStateException("Could not open the selected WAV capture")
+            descriptor.use { NativeEngine.wavDuration("/proc/self/fd/${it.fd}") }
+          } else NativeEngine.wavDuration(input)
+          promise.resolve(duration)
+        } catch (error: Exception) {
+          promise.reject(CodedException("Could not read WAV duration: ${error.message}"))
+        }
+      }
+    }
+
     AsyncFunction("start") { arguments: List<String>, promise: Promise ->
       if (engine != null) return@AsyncFunction promise.reject(CodedException("Session already active"))
       if (arguments.firstOrNull() != "receive") {

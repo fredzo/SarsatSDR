@@ -20,7 +20,7 @@
 
 import * as DocumentPicker from "expo-document-picker";
 import { AppState } from "react-native";
-import { infoSchema, playbackProfilesSchema, retuneSchema, settingsSchema, startSchema } from "@sarsat/shared/protocol";
+import { infoSchema, playbackProfilesSchema, retuneSchema, seekSchema, settingsSchema, startSchema } from "@sarsat/shared/protocol";
 import { SessionCore, type EngineHandlers } from "@sarsat/shared/session-core";
 import SarsatNative from "../modules/sarsat-native";
 import type { Transport, TransportHandlers } from "./transport-types";
@@ -28,8 +28,21 @@ import type { Transport, TransportHandlers } from "./transport-types";
 export function createTransport(handlers: TransportHandlers): Transport {
   const embedded = SarsatNative.listSamples();
   const picked = new Map<string, string>();
+  const preparing = new Map<string, Promise<string>>();
   const samples = () => [...embedded, ...picked.keys()];
+  const samplePath = (sample: string) => {
+    const uri = picked.get(sample);
+    if (uri) return Promise.resolve(uri);
+    let task = preparing.get(sample);
+    if (!task) {
+      task = SarsatNative.prepareSample(sample).finally(() => preparing.delete(sample));
+      preparing.set(sample, task);
+    }
+    return task;
+  };
   let current: EngineHandlers | null = null;
+  let preparingStart = 0;
+  let pendingStart = false;
   let recordingLimitReached = false;
   const subscriptions = [
     SarsatNative.addListener("onLine", ({ stream, line }) => {
@@ -65,6 +78,11 @@ export function createTransport(handlers: TransportHandlers): Transport {
       return infoSchema.parse({ settings, devices: SarsatNative.devices(), samples: samples(), status: core.status,
         sampleProfiles: playbackProfilesSchema.parse(JSON.parse(SarsatNative.readAsset("playback-profiles.json"))) });
     },
+    async captureDuration(sample) {
+      if (!samples().includes(sample)) throw new Error("Unknown capture");
+      const path = await samplePath(sample);
+      return SarsatNative.wavDuration(path);
+    },
     watchDevices(listener) {
       let previous: string | undefined;
       let lastError: string | undefined;
@@ -89,19 +107,36 @@ export function createTransport(handlers: TransportHandlers): Transport {
     },
     send(command) {
       try {
-        if (command.type === "stop") return core.stop();
+        if (command.type === "stop") {
+          if (pendingStart) {
+            pendingStart = false;
+            preparingStart++;
+            handlers.event({ type: "status", status: "idle" });
+            return;
+          }
+          return core.stop();
+        }
         if (command.type === "retune") return core.retune(retuneSchema.parse(command).centerHz);
+        if (command.type === "seek") return core.seek(seekSchema.parse(command).seconds);
         const start = startSchema.parse(command);
         if (start.source === "sample" && start.sample && !picked.has(start.sample)) {
+          const generation = ++preparingStart;
+          pendingStart = true;
           handlers.event({ type: "status", status: "starting" });
-          SarsatNative.prepareSample(start.sample).then(() => core.start(start)).catch((error: Error) => {
+          samplePath(start.sample).then(() => {
+            if (generation !== preparingStart) return;
+            pendingStart = false;
+            core.start(start);
+          }).catch((error: Error) => {
+            if (generation !== preparingStart) return;
+            pendingStart = false;
             handlers.event({ type: "error", message: error.message });
             handlers.event({ type: "status", status: "idle" });
           });
         } else core.start(start);
       } catch (error) { handlers.event({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
     },
-    close() { subscriptions.forEach(subscription => subscription.remove()); core.stop(); },
+    close() { preparingStart++; pendingStart = false; subscriptions.forEach(subscription => subscription.remove()); core.stop(); },
     async pickFile() {
       const result = await DocumentPicker.getDocumentAsync({ type: ["audio/wav", "audio/x-wav", "audio/*"], copyToCacheDirectory: false });
       if (result.canceled || !result.assets[0]) return null;

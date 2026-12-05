@@ -20,9 +20,11 @@
 
 import type { Info, ServerEvent } from "@sarsat/shared/protocol";
 
-export type Command = { type: "stop" } | { type: "retune"; centerHz: number } | ({ type: "start" } & Record<string, unknown>);
+export type Command = { type: "stop" } | { type: "retune"; centerHz: number } |
+  { type: "seek"; seconds: number } | ({ type: "start" } & Record<string, unknown>);
 export type Transport = {
   info(): Promise<Info>;
+  captureDuration(sample: string): Promise<number>;
   send(command: Command): void;
   close(): void;
   watchDevices?(listener: (devices: Info["devices"]) => void): () => void;

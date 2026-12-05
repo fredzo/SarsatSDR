@@ -22,6 +22,7 @@
 #include "wav.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -81,6 +82,33 @@ int main(int argc, char** argv) {
             reader.rewind();
             require(reader.read_samples(first) == 17 && first.front() == wav.samples.front(),
                     "WAV rewind did not restore the first sample");
+            reader.seek(12345);
+            require(reader.read_samples(first) == 17 &&
+                    std::equal(first.begin(), first.end(), wav.samples.begin() + 12345),
+                    "WAV seek did not preserve sample alignment");
+            reader.seek(count);
+            require(reader.read_samples(first) == 0, "WAV seek to EOF did not stop reading");
+            require_error([&] { reader.seek(count + 1); });
+            reader.seek(0);
+            require(reader.read_samples(first) == 17 && first.front() == wav.samples.front(),
+                    "WAV seek after EOF did not restore reading");
+            std::complex<double> sum{};
+            for (const auto sample : wav.samples) sum += std::complex<double>(sample);
+            int checks = 0;
+            require(!reader.dc_offset([&] { return ++checks == 2; }),
+                    "DC preparation did not cancel during its input scan");
+            checks = 0;
+            const auto cancelled = [&] { ++checks; return false; };
+            const auto mean = reader.dc_offset(cancelled);
+            require(mean && *mean == sum / double(count), "Optimized PCM mean changed DC removal");
+            require(checks > 1, "DC fixture did not scan input blocks");
+            checks = 0;
+            cospas::WavReader reopened(path);
+            require(reopened.dc_offset(cancelled) == mean && checks == 1,
+                    "Unchanged WAV did not reuse its DC mean");
+            require(!reopened.dc_offset([] { return true; }), "Cached DC preparation ignored cancellation");
+            require(reader.read_samples(first) == 17 && first.front() == wav.samples.front(),
+                    "DC preparation did not restore the source position");
         }
         for (std::size_t n = 0; n < count; ++n) {
             const auto expected = std::polar(.4, 2 * std::numbers::pi * 125 * double(n) / rate);
@@ -100,6 +128,24 @@ int main(int argc, char** argv) {
         const auto exact = cospas::read_wav(path);
         require(exact.samples.size() == 2 && exact.samples[0] == cospas::Sample(-1, 127.0f / 128) &&
                 exact.samples[1] == cospas::Sample(0, 0), "PCM16 conversion changed raw I/Q values");
+        {
+            cospas::WavReader reader(path);
+            const auto mean = reader.dc_offset();
+            require(mean && *mean == std::complex<double>(-.5, 127.0 / 256),
+                    "Modified WAV reused a stale DC mean");
+        }
+        const auto modified = std::filesystem::last_write_time(path);
+        recorder.start(open());
+        const std::array<std::uint8_t, 4> changed{255, 0, 128, 128};
+        recorder.push(changed);
+        recorder.stop();
+        std::filesystem::last_write_time(path, modified);
+        {
+            cospas::WavReader reader(path);
+            const auto mean = reader.dc_offset();
+            require(mean && *mean == std::complex<double>(127.0 / 256, -.5),
+                    "Same-size WAV replacement with preserved modification time reused stale DC");
+        }
         recorder.start(open());
         require_error([&] { recorder.push(std::span(extrema).first(1)); });
         require_error([&] { recorder.stop(); });
@@ -123,6 +169,37 @@ int main(int argc, char** argv) {
         limited.stop();
         require(cospas::read_wav(path).samples.size() == 2, "A new recording could not start after the limit");
         limited.finish_session();
+        for (const int bits : {8, 16, 32}) {
+            std::vector<unsigned char> bytes(44 + 6 * std::size_t(bits / 8));
+            const auto put = [&](std::size_t offset, std::uint32_t value, int size) {
+                for (int n = 0; n < size; ++n) bytes[offset + std::size_t(n)] = std::uint8_t(value >> (n * 8));
+            };
+            std::copy_n("RIFF", 4, bytes.begin());
+            put(4, std::uint32_t(bytes.size() - 8), 4);
+            std::copy_n("WAVEfmt ", 8, bytes.begin() + 8);
+            put(16, 16, 4); put(20, bits == 32 ? 3 : 1, 2); put(22, 2, 2);
+            put(24, rate, 4); put(28, rate * std::uint32_t(bits / 4), 4);
+            put(32, std::uint32_t(bits / 4), 2); put(34, std::uint32_t(bits), 2);
+            std::copy_n("data", 4, bytes.begin() + 36);
+            put(40, std::uint32_t(bytes.size() - 44), 4);
+            const std::array<std::uint8_t, 6> pcm8{0, 255, 128, 0, 255, 128};
+            const std::array<std::int16_t, 6> pcm16{-32768, 32767, 1, -1, 10000, -7000};
+            const std::array<float, 6> floating{-.75f, .5f, .125f, -.25f, .25f, .875f};
+            for (std::size_t n = 0; n < 6; ++n)
+                put(44 + n * std::size_t(bits / 8), bits == 8 ? pcm8[n] :
+                    bits == 16 ? std::bit_cast<std::uint16_t>(pcm16[n]) : std::bit_cast<std::uint32_t>(floating[n]), bits / 8);
+            {
+                std::ofstream output(path, std::ios::binary | std::ios::trunc);
+                output.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+                require(bool(output), "Could not write DC format fixture");
+            }
+            const auto reference = cospas::read_wav(path);
+            std::complex<double> sum{};
+            for (const auto sample : reference.samples) sum += std::complex<double>(sample);
+            cospas::WavReader reader(path);
+            require(reader.dc_offset() == sum / double(reference.samples.size()),
+                    "Optimized DC changed PCM8, PCM16 or floating-point mean");
+        }
         std::filesystem::remove(path);
         std::cout << "I/Q WAV recording, tuner correction, restart and finalization passed\n";
         return 0;
