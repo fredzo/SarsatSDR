@@ -556,8 +556,8 @@ test("A synchronized FGB with uncorrectable BCH-1 reaches the UI transport", asy
   const dir = await mkdtemp(resolve(tmpdir(), "sarsat-bch-"));
   const samples = resolve(dir, "samples");
   try {
-    // Drop 30 ms inside BCH-1, leaving the synchronization header intact.
-    wav.fill(0, chunk + 8 + 4 * Math.round(1536000 * .67), chunk + 8 + 4 * Math.round(1536000 * .70));
+    // Drop 100 ms inside BCH-1; the shorter dropout is now recovered by Manchester demodulation.
+    wav.fill(0, chunk + 8 + 4 * Math.round(1536000 * .60), chunk + 8 + 4 * Math.round(1536000 * .70));
     await mkdir(samples);
     await writeFile(resolve(samples, sample), wav);
     const settings = { ...await defaults(), sgb: false, fgbOverPeakDb: 15, fgbAverage: .02 };
