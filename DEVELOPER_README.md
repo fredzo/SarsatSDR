@@ -655,7 +655,11 @@ Each pass tries at most 17 nearby timing positions; at least two
 must agree on the protected word, and conflicting valid words reject the retry.
 Late-header recovery still requires an exact header. Existing header,
 mode and BCH limits still apply. Complex history shares the bounded late-header
-buffer and its sliding/reset behavior. Successful normal frames always win.
+buffer and its sliding/reset behavior. Successful normal frames normally win.
+For strong normal candidates using all three BCH-1 corrections, an exact
+Manchester word supported by two timing positions can replace a possible
+miscorrection. Without that exact confirmation, the ordinary result remains.
+See [mobile FGB BCH miscorrection](samples/mobile-fgb-miscorrection.md).
 The engineering phase trace remains the original PLL error, not a synthetic
 trace made from the differential bits.
 
@@ -693,13 +697,13 @@ npm run ui:test
 npm run ui:build
 ```
 
-The eighteen validated captures are checked in batch, incremental, and worker modes against
+The nineteen validated captures are checked in batch, incremental, and worker modes against
 documented expectations: protected words, corrections, and the absence of
 additional distinct frames. BCH-2 values documented as invalid are reported;
 expected values are never injected into the engine.
 Additional tests cover the C contract, I/Q format equivalence, NCO continuity,
 RTL registers, PLL, reconnection, USB errors, worker saturation, and shutdown.
-UI tests include all eighteen validated real-time playbacks through JSONL, including
+UI tests include all nineteen validated real-time playbacks through JSONL, including
 the exact received/corrected real-fgb word with zero header/BCH corrections.
 Acquisition tests also cover bounded late-header recovery, local spectral masking,
 disabled/damaged headers, short frames, immediate BCH rejection, trace alignment,

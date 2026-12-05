@@ -655,6 +655,14 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       assert.ok(frame.fgbBitStartSample + 144 * 18 <= frame.traces.phase.values.length);
       assert.ok(frame.traces.phase.values.length <= 4400);
     }
+    if (sample === "mobile-fgb-miscorrection.wav") {
+      assert.equal(frames.length, 1);
+      const frame = frames[0];
+      assert.equal(frame.rawHex, "FFFE2FCE3000000000000DBD0E4033808363");
+      assert.equal(frame.correctedHex, frame.rawHex);
+      assert.equal(frame.headerErrors, 0);
+      assert.deepEqual(frame.bch, [{ valid: true, correctedErrors: 0 }]);
+    }
     if (sample === "mobile-sgb-multiple-slips.wav" || sample === "mobile-sgb-fading-slips.wav") {
       assert.equal(frames.length, 1);
       const frame = frames[0];

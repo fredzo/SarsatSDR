@@ -263,6 +263,10 @@ public:
                 if (strong_ && (!frame || !acceptable(*frame))) {
                     auto recovered = recover_manchester();
                     if (recovered && acceptable(*recovered)) frame = std::move(recovered);
+                } else if (strong_ && frame && frame->corrected_errors[0] == 3) {
+                    // At BCH capacity, confirm possible miscorrections with an exact, timing-supported word.
+                    auto confirmed = recover_manchester({}, true);
+                    if (confirmed) frame = std::move(confirmed);
                 }
                 if (frame || !strong_) {
                     runtime_ms_ = -1;
@@ -315,7 +319,8 @@ private:
             frame.corrected_errors[0] <= settings_.fgb_max_errors &&
             frame.corrected_errors[1] <= settings_.fgb_bch2_max_errors;
     }
-    std::optional<Frame> recover_manchester(std::optional<std::size_t> header = {}) const {
+    std::optional<Frame> recover_manchester(std::optional<std::size_t> header = {},
+                                          bool exact = false) const {
         for (int attempt = 0; attempt < 3; ++attempt) {
             if (header && attempt == 1) continue;
             const auto method = attempt == 2 ? Demodulation::coherent : Demodulation::differential;
@@ -335,7 +340,7 @@ private:
                 const auto offset = std::size_t(int(best) + delta);
                 if (offset + (late_ ? late_frame_bits_ : 144) * 18 > count_) continue;
                 auto frame = synchronize(offset, method);
-                if (!frame || !acceptable(*frame)) continue;
+                if (!frame || !acceptable(*frame) || (exact && frame->corrected_errors[0] != 0)) continue;
                 if (recovered) {
                     const auto end = frame->bch_count == 2 ? 144 : 106;
                     if (frame->self_test != recovered->self_test || frame->bch_count != recovered->bch_count ||

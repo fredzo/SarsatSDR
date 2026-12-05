@@ -665,6 +665,10 @@ This tolerates some PLL tracking failures and fading without
 changing the default PLL values, PRE filters, candidate budget, or correction
 limits. Successful normal decodes remain unchanged; the phase graph still shows
 the original PLL error.
+One exception: strong candidates needing all three BCH-1 corrections are checked
+for an exact Manchester word confirmed at two nearby timings. This can replace
+a BCH miscorrection without lowering the configured correction limit or using
+a known payload. If no exact confirmation exists, the normal result is retained.
 
 ### 🛰️ RTL-SDR: SGB
 
