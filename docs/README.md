@@ -365,6 +365,22 @@ Scroll down if a lower plot extends beyond the screen. SGB plots remain aligned
 while zooming and panning. A message without retained engineering trace data
 can show its summary without a graph.
 
+### Corrected-bit example
+
+<table>
+<tr>
+<td width="60%" valign="top"><a href="images/signal-corrected-bits.png"><img src="images/signal-corrected-bits.png" alt="Tablet Signal view showing an FGB frame with two yellow corrected bits, BCH-1 corrected 2 bits and one header mismatch" width="100%"></a></td>
+<td valign="top">
+<ul>
+<li><strong>Yellow bits.</strong> The two highlighted raw bits in this tablet capture were changed by BCH-1 correction, matching the <strong>BCH1 corrected 2 bits</strong> badge.</li>
+<li><strong>Header correction.</strong> <strong>HEADER 1 bit mismatch</strong> indicates one accepted header error. Its bit is also yellow when visible; pan left to return to the header, outside this screenshot's horizontal window.</li>
+<li><strong>BCH check bits only.</strong> Uncorrected BCH check codes are green for OK or red for FAIL. Because BCH-1 required corrections here, its check-code region has no background except any individually corrected bits remain yellow.</li>
+<li><strong>Other bits.</strong> Unchanged data and unprotected bits keep their normal appearance. Bit colors do not change the retained raw or corrected hexadecimal words.</li>
+</ul>
+</td>
+</tr>
+</table>
+
 <a id="receiver"></a>
 
 ## 📻 Receiver
