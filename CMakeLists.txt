@@ -143,7 +143,8 @@ if(BUILD_TESTING)
   foreach(sample IN ITEMS fgb fgb-cnes fgb-cnes-boost sgb sgb-cnes sgb-cnes-boost
                           sgb-self-test cnes-short-1 cnes-long-1 real-fgb
                           mobile-fgb-fading mobile-fgb-missed mobile-sgb-multiple-slips
-                          mobile-sgb-pll mobile-sgb-polarity)
+                          mobile-sgb-pll mobile-sgb-polarity mobile-fgb-deep-fading
+                          mobile-fgb-header mobile-sgb-fading-slips)
     add_test(NAME "sample-${sample}"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
               --cli "$<TARGET_FILE:cospas-cli>"

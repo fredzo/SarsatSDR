@@ -659,7 +659,9 @@ when testing a change. Raising allowed errors is not a substitute for a clean
 signal.
 
 Strong FGB candidates that fail normal synchronization or BCH can use a bounded
-Manchester differential retry. This tolerates some PLL tracking failures without
+Manchester differential retry, followed if necessary by complete-header timing
+and a local coherent carrier estimate from nearby Manchester symbols.
+This tolerates some PLL tracking failures and fading without
 changing the default PLL values, PRE filters, candidate budget, or correction
 limits. Successful normal decodes remain unchanged; the phase graph still shows
 the original PLL error.
@@ -696,10 +698,12 @@ the original PLL error.
 
 Strong, quality-accepted SGB candidates with failed BCH can try three alternate
 PLL passes. If necessary, bounded joint I/Q polarity reconstruction uses measured
-PLL stress and exact BCH parity, accepting **zero corrections only**. Neither
+PLL stress, preceding-symbol signal strength and exact BCH parity, accepting
+**zero corrections only**. Neither
 the quality gate nor normal BCH limits are relaxed. Severe fading and complex
-slips can still prevent decoding; the investigated burst at 459 s remains
-unresolved.
+slips can still prevent decoding. The investigated burst at 459 s now decodes
+without BCH corrections; the small FGB bursts near 8 s and 35 s are also covered
+by bundled regression samples.
 
 <a id="restoring-defaults"></a>
 

@@ -655,7 +655,7 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       assert.ok(frame.fgbBitStartSample + 144 * 18 <= frame.traces.phase.values.length);
       assert.ok(frame.traces.phase.values.length <= 4400);
     }
-    if (sample === "mobile-sgb-multiple-slips.wav") {
+    if (sample === "mobile-sgb-multiple-slips.wav" || sample === "mobile-sgb-fading-slips.wav") {
       assert.equal(frames.length, 1);
       const frame = frames[0];
       assert.equal(frame.rawHex, "BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B");

@@ -185,6 +185,7 @@ std::vector<Sample> rtl_baseband_frontend(std::span<const Sample> input, std::ui
 }
 
 class FgbChannel {
+    enum class Demodulation { pll, differential, coherent };
 public:
     FgbChannel(const DecoderSettings& settings, DecodeDiagnostics& diagnostics)
         : settings_(settings), diagnostics_(diagnostics), first_(dsp_tables::fgb_fir_1, 4),
@@ -260,7 +261,7 @@ public:
             if (count_ == 3900) {
                 auto frame = synchronize();
                 if (strong_ && (!frame || !acceptable(*frame))) {
-                    auto recovered = recover_differential();
+                    auto recovered = recover_manchester();
                     if (recovered && acceptable(*recovered)) frame = std::move(recovered);
                 }
                 if (frame || !strong_) {
@@ -275,10 +276,11 @@ public:
             }
         }
         if (!late_bch_checked_ && count_ >= late_header_offset + 106 * 18) {
-            auto bits = slice(late_header_offset, 106, late_differential_);
+            auto bits = slice(late_header_offset, 106,
+                              late_differential_ ? Demodulation::differential : Demodulation::pll);
             auto one = BchDecoder(7, 0x89, 3).decode(std::span(bits).subspan(24, 82));
             if (!late_differential_ && (!one.valid || one.corrected_errors > settings_.fgb_max_errors)) {
-                bits = slice(late_header_offset, 106, true);
+                bits = slice(late_header_offset, 106, Demodulation::differential);
                 bool test = false;
                 if (header_errors(bits, test) == 0 &&
                     (test ? settings_.fgb_self_test : settings_.fgb_normal)) {
@@ -295,9 +297,10 @@ public:
         }
         if (count_ < late_header_offset + late_frame_bits_ * 18) return {};
         runtime_ms_ = -1;
-        auto frame = synchronize(late_header_offset, late_differential_);
+        auto frame = synchronize(late_header_offset,
+                                 late_differential_ ? Demodulation::differential : Demodulation::pll);
         if (!frame || !acceptable(*frame)) {
-            auto recovered = recover_differential(late_header_offset);
+            auto recovered = recover_manchester(late_header_offset);
             if (recovered && acceptable(*recovered)) return recovered;
         }
         return frame;
@@ -312,48 +315,78 @@ private:
             frame.corrected_errors[0] <= settings_.fgb_max_errors &&
             frame.corrected_errors[1] <= settings_.fgb_bch2_max_errors;
     }
-    std::optional<Frame> recover_differential(std::optional<std::size_t> header = {}) const {
-        auto best = header.value_or(800);
-        if (!header) {
-            float score = 0;
-            for (std::size_t offset = 800; offset < 1200; ++offset) {
-                const auto value = sync_score(offset, true);
-                if (value > score) { score = value; best = offset; }
+    std::optional<Frame> recover_manchester(std::optional<std::size_t> header = {}) const {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (header && attempt == 1) continue;
+            const auto method = attempt == 2 ? Demodulation::coherent : Demodulation::differential;
+            auto best = header.value_or(800);
+            if (!header) {
+                float score = 0;
+                for (std::size_t offset = 800; offset < 1200; ++offset) {
+                    const auto value = sync_score(offset, method, attempt != 0);
+                    if (value > score) { score = value; best = offset; }
+                }
             }
+            // Try at most one Manchester half-symbol of timing uncertainty on either side.
+            std::optional<Frame> recovered;
+            int support = 0;
+            for (int step = 0; step <= 16; ++step) {
+                const int delta = step == 0 ? 0 : (step & 1 ? -(step + 1) / 2 : step / 2);
+                const auto offset = std::size_t(int(best) + delta);
+                if (offset + (late_ ? late_frame_bits_ : 144) * 18 > count_) continue;
+                auto frame = synchronize(offset, method);
+                if (!frame || !acceptable(*frame)) continue;
+                if (recovered) {
+                    const auto end = frame->bch_count == 2 ? 144 : 106;
+                    if (frame->self_test != recovered->self_test || frame->bch_count != recovered->bch_count ||
+                        !std::equal(frame->corrected_bits.begin() + 24, frame->corrected_bits.begin() + end,
+                                    recovered->corrected_bits.begin() + 24)) return {};
+                } else recovered = std::move(frame);
+                ++support;
+            }
+            if (support >= 2) return recovered;
         }
-        // Try at most one Manchester half-symbol of timing uncertainty on either side.
-        std::optional<Frame> recovered;
-        int support = 0;
-        for (int step = 0; step <= 16; ++step) {
-            const int delta = step == 0 ? 0 : (step & 1 ? -(step + 1) / 2 : step / 2);
-            const auto offset = std::size_t(int(best) + delta);
-            if (offset + (late_ ? late_frame_bits_ : 144) * 18 > count_) continue;
-            auto frame = synchronize(offset, true);
-            if (!frame || !acceptable(*frame)) continue;
-            if (recovered) {
-                const auto end = frame->bch_count == 2 ? 144 : 106;
-                if (frame->self_test != recovered->self_test || frame->bch_count != recovered->bch_count ||
-                    !std::equal(frame->corrected_bits.begin() + 24, frame->corrected_bits.begin() + end,
-                                recovered->corrected_bits.begin() + 24)) return {};
-            } else recovered = std::move(frame);
-            ++support;
-        }
-        return support >= 2 ? recovered : std::nullopt;
+        return {};
     }
-    Sample half_product(std::size_t offset) const {
+    std::pair<Sample, Sample> half_sums(std::size_t offset) const {
         Sample first{}, second{};
         for (int n = 1; n < 8; ++n) first += carrier_[offset + std::size_t(n)];
         for (int n = 10; n < 17; ++n) second += carrier_[offset + std::size_t(n)];
+        return {first, second};
+    }
+    Sample half_product(std::size_t offset) const {
+        const auto [first, second] = half_sums(offset);
         // Remove residual carrier rotation between Manchester halves, not the PLL's data phase.
         const float rotation = -9 * frequency_average_;
         return first * std::conj(second) * Sample(std::cos(rotation), std::sin(rotation));
     }
-    float sync_score(std::size_t offset, bool differential = false) const {
+    float coherent_value(std::size_t offset) const {
+        const auto rotation = std::polar(1.0f, 4.5f * frequency_average_);
+        const auto [first, second] = half_sums(offset);
+        const auto difference = first * std::conj(rotation) - second * rotation;
+        Sample reference{};
+        // Manchester halves cancel data phase in their sum; nearby symbols retain the fading carrier.
+        for (int delta = -8; delta <= 8; ++delta) {
+            const auto position = static_cast<std::ptrdiff_t>(offset) + delta * 18;
+            if (position < 0 || std::size_t(position) + 17 > count_) continue;
+            const auto [a, b] = half_sums(std::size_t(position));
+            reference += (a * std::conj(rotation) + b * rotation) *
+                std::polar(1.0f, float(delta * 18) * frequency_average_);
+        }
+        return (difference * std::conj(reference)).imag();
+    }
+    float sync_score(std::size_t offset, Demodulation method = Demodulation::pll,
+                     bool full_header = false) const {
         float score = 0;
-        if (differential) {
-            for (int bit = 0; bit < 16; ++bit)
-                score += (bit < 15 ? 1 : -1) * half_product(offset + std::size_t(bit * 18)).imag();
-            return score;
+        if (method != Demodulation::pll) {
+            float normal = 0, test = 0;
+            for (int bit = 0; bit < (full_header ? 24 : 16); ++bit) {
+                const auto position = offset + std::size_t(bit * 18);
+                const float value = method == Demodulation::coherent ? coherent_value(position) : half_product(position).imag();
+                normal += ((0xFFFE2F >> (23 - bit)) & 1 ? 1 : -1) * value;
+                test += ((0xFFFED0 >> (23 - bit)) & 1 ? 1 : -1) * value;
+            }
+            return std::max(settings_.fgb_normal ? normal : 0, settings_.fgb_self_test ? test : 0);
         }
         for (int bit = 0; bit < 16; ++bit) {
             for (int half = 0; half < 2; ++half)
@@ -364,11 +397,12 @@ private:
         }
         return score / 288.0f;
     }
-    Bits slice(std::size_t offset, std::size_t length = 144, bool differential = false) const {
+    Bits slice(std::size_t offset, std::size_t length = 144, Demodulation method = Demodulation::pll) const {
         Bits bits(length);
         for (std::size_t bit = 0; bit < bits.size(); ++bit) {
-            if (differential) {
-                bits[bit] = half_product(offset + bit * 18).imag() > 0;
+            if (method != Demodulation::pll) {
+                const auto position = offset + bit * 18;
+                bits[bit] = (method == Demodulation::coherent ? coherent_value(position) : half_product(position).imag()) > 0;
                 continue;
             }
             float first = 0, second = 0;
@@ -395,11 +429,11 @@ private:
         }
         if (best == 0) {
             for (auto offset = first_offset; offset < next_header_offset_; ++offset) {
-                const auto bits = slice(offset, 24, true);
+                const auto bits = slice(offset, 24, Demodulation::differential);
                 bool test = false;
                 if (header_errors(bits, test) != 0 ||
                     (test ? !settings_.fgb_self_test : !settings_.fgb_normal)) continue;
-                const auto value = sync_score(offset, true);
+                const auto value = sync_score(offset, Demodulation::differential);
                 if (value > score) { score = value; best = offset; }
             }
             late_differential_ = best != 0;
@@ -419,17 +453,18 @@ private:
         return int(std::count(bits.begin(), bits.begin() + 15, std::uint8_t(1))) + (bits[15] == 0);
     }
     static int header_errors(const Bits& bits, bool& self_test) { return fgb_header_errors(bits, self_test); }
-    std::optional<Frame> synchronize(std::optional<std::size_t> header = {}, bool differential = false) const {
+    std::optional<Frame> synchronize(std::optional<std::size_t> header = {},
+                                    Demodulation method = Demodulation::pll) const {
         std::size_t best = header.value_or(800);
         float score = 0;
         if (!header) {
             for (std::size_t offset = 800; offset < 1200; ++offset) {
-                const float value = sync_score(offset, differential);
+                const float value = sync_score(offset, method);
                 if (value > score) { score = value; best = offset; }
             }
         }
         const auto length = late_ ? late_frame_bits_ : 144;
-        Bits bits = slice(best, length, differential);
+        Bits bits = slice(best, length, method);
         std::size_t bit_start = best;
         bool self_test = false;
         int errors = header_errors(bits, self_test);
@@ -437,7 +472,7 @@ private:
             for (const int delta : {-18, 18}) {
                 const auto offset = static_cast<std::size_t>(static_cast<int>(best) + delta);
                 if (offset + length * 18 > count_) continue;
-                auto alternative = slice(offset, length, differential);
+                auto alternative = slice(offset, length, method);
                 bool alternative_test = false;
                 const int alternative_errors = header_errors(alternative, alternative_test);
                 if (alternative_errors < errors) {
@@ -451,7 +486,7 @@ private:
         }
         const int count = votes(bits);
         diagnostics_.fgb_max_sync_votes = std::max(diagnostics_.fgb_max_sync_votes, count);
-        if (!differential && diagnostics_.fgb_trial_count < diagnostics_.fgb_trials.size())
+        if (method == Demodulation::pll && diagnostics_.fgb_trial_count < diagnostics_.fgb_trials.size())
             diagnostics_.fgb_trials[diagnostics_.fgb_trial_count++] =
                 {double(start_) / 230400, frequency_, count, int(best + discarded_)};
         if (errors > settings_.fgb_header_errors) return {};
@@ -741,12 +776,30 @@ bool restore_sgb_polarity(Frame& frame) {
     const BchDecoder bch(8, 0x11d, 6);
     Bits restored;
     std::vector<std::size_t> selected;
+    std::vector<std::vector<std::size_t>> hypotheses;
     for (const int shift : {0, -1, 1}) {
         std::vector<std::size_t> boundaries;
         for (const auto peak : peaks) {
             const int position = int(peak) + shift;
             if (position > 0 && position < 125) boundaries.push_back(std::size_t(position));
         }
+        hypotheses.push_back(std::move(boundaries));
+    }
+    std::vector<std::size_t> fading_boundaries;
+    std::array<float, 125> fading_stress{};
+    for (std::size_t n = 1; n < stress.size(); ++n) {
+        fading_stress[n] = stress[n] / std::max(1e-6f,
+            std::hypot(frame.recovered_i[n + 24], frame.recovered_q[n + 24]));
+        fading_boundaries.push_back(n);
+    }
+    std::stable_sort(fading_boundaries.begin(), fading_boundaries.end(),
+                     [&](auto a, auto b) { return fading_stress[a] > fading_stress[b]; });
+    fading_boundaries.resize(24);
+    std::sort(fading_boundaries.begin(), fading_boundaries.end());
+    hypotheses.push_back(std::move(fading_boundaries));
+    for (std::size_t alignment = 0; alignment < hypotheses.size(); ++alignment) {
+        if (alignment == 3 && !restored.empty()) break;
+        const auto& boundaries = hypotheses[alignment];
         if (boundaries.empty() || boundaries.size() > 24) continue;
         const auto transitions = bch.sgb_polarity_transitions(frame.raw_bits, boundaries);
         if (transitions.empty()) continue;

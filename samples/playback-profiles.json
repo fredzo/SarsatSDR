@@ -1,4 +1,19 @@
 {
+  "mobile-fgb-deep-fading.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 2000,
+    "settings": { "fgb": true, "sgb": false }
+  },
+  "mobile-fgb-header.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 2000,
+    "settings": { "fgb": true, "sgb": false }
+  },
+  "mobile-sgb-fading-slips.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
   "mobile-fgb-fading.wav": {
     "removeDc": false,
     "noisePrerollMs": 2000,

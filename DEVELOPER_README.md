@@ -648,7 +648,10 @@ budgets remain unchanged. See [real-fgb](samples/real-fgb.md).
 
 After a failed normal FGB header/BCH check, a strong candidate can retry using
 the complex product of its Manchester half-symbol sums, with residual carrier
-rotation removed. At most 17 nearby timing positions are tried; at least two
+rotation removed. After the original retry fails, a second pass scores the full
+24-bit header instead of its first 16 bits. A final coherent pass estimates local
+carrier phase from the data-cancelling sums of 17 nearby Manchester symbols.
+Each pass tries at most 17 nearby timing positions; at least two
 must agree on the protected word, and conflicting valid words reject the retry.
 Late-header recovery still requires an exact header. Existing header,
 mode and BCH limits still apply. Complex history shares the bounded late-header
@@ -664,15 +667,20 @@ limited to one candidate per 0.8 s per PRN mode; ordinary detection continues
 unchanged, including weak candidates and later successful normal passes.
 
 If those passes fail, clipped PLL-stress peaks can propose joint I/Q polarity
-boundaries, with three timing alignments. Each alignment has at most 24 independent
+boundaries, with three timing alignments. If those fail, one additional hypothesis
+ranks boundaries by PLL stress divided by the preceding symbol's I/Q magnitude,
+retaining the 24 strongest. Each hypothesis has at most 24 independent
 boundary variables and 12 selected transitions. Exact BCH parity determines a
 unique solution; dependent variables and conflicting alignment solutions are
 rejected. Reconstruction accepts **zero BCH corrections only**, without a known
 payload. Recovered I/Q signs follow the reconstructed raw decisions. This
-recovers the multi-slip case at 444 s, but the more complex case at 459 s remains
-unresolved; no unrestricted polarity search or lower quality gate is used.
+recovers the multi-slip cases at 444 s and 459 s; no unrestricted polarity
+search or lower quality gate is used.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
+The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),
+[FGB header timing at 35 s](samples/mobile-fgb-header.md), and
+[SGB fading/slips at 459 s](samples/mobile-sgb-fading-slips.md).
 FFTW plans require plan creation and batch calls to be serialized.
 
 ## ✅ Validation
@@ -685,13 +693,13 @@ npm run ui:test
 npm run ui:build
 ```
 
-The fifteen validated captures are checked in batch, incremental, and worker modes against
+The eighteen validated captures are checked in batch, incremental, and worker modes against
 documented expectations: protected words, corrections, and the absence of
 additional distinct frames. BCH-2 values documented as invalid are reported;
 expected values are never injected into the engine.
 Additional tests cover the C contract, I/Q format equivalence, NCO continuity,
 RTL registers, PLL, reconnection, USB errors, worker saturation, and shutdown.
-UI tests include all fifteen validated real-time playbacks through JSONL, including
+UI tests include all eighteen validated real-time playbacks through JSONL, including
 the exact received/corrected real-fgb word with zero header/BCH corrections.
 Acquisition tests also cover bounded late-header recovery, local spectral masking,
 disabled/damaged headers, short frames, immediate BCH rejection, trace alignment,
