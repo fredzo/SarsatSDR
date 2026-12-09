@@ -142,7 +142,8 @@ export function createTransport(handlers: TransportHandlers): Transport {
       if (result.canceled || !result.assets[0]) return null;
       const asset = result.assets[0];
       const name = `file/${asset.name}`.slice(0, 128);
-      picked.set(name, asset.uri.startsWith("file://") ? decodeURIComponent(asset.uri.slice(7)) : asset.uri);
+      const path = asset.uri.startsWith("file://") ? decodeURIComponent(asset.uri.slice(7)) : asset.uri;
+      picked.set(name, path);
       return name;
     },
   };

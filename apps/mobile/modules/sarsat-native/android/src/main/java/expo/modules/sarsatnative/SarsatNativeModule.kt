@@ -214,6 +214,9 @@ class SarsatNativeModule : Module() {
     Function("samplesDirectory") { samplesDir.absolutePath }
 
     Function("listSamples") {
+      val saved = context.getSharedPreferences("picked-captures", Context.MODE_PRIVATE)
+      if (saved.all.isNotEmpty() && !saved.edit().clear().commit())
+        throw CodedException("Could not clear legacy WAV selections")
       context.assets.list("samples")?.filter { it.endsWith(".wav") }?.sorted() ?: emptyList<String>()
     }
 

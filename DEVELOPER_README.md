@@ -526,15 +526,19 @@ Select a capture, then `PLAY`. The validated profile, enabled by
 default, applies DC removal, preroll, and PLL settings from `samples/playback-profiles.json`,
 without changing radio reception settings. Manual mode uses Settings.
 DC removal is never implicit; `dcRemovalApplied` reports it in JSON.
-Android picks external WAVs without a cache copy and keeps their content descriptor
-open for the native session. Incremental input uses `WavReader`; explicit DC removal
+Android picks external WAVs without a cache copy and keeps their content descriptor open
+for the native session. OPEN WAV selections remain in the capture list only during the
+current app session. Restarts restore the bundled list and a bundled selection, including
+when migrating older persisted external selections.
+Incremental input uses `WavReader`; explicit DC removal
 makes a cancellable, bounded-memory first pass. The compact cyan dot-matrix Player timestamp
 shows playback source time excluding preroll, or the recorder's written sample count.
 During preroll it shows negative remaining time in pale yellow.
 The WAV slider seeks by sample; active seeks restart the decoder, while STOP preserves
 position for PLAY and a second STOP resets it. PLAY after EOF restarts at zero with
-the configured preroll. DC preparation sums PCM integers directly, retaining the
-exact mean without converting every sample to complex float. The native process
+the configured preroll. DC preparation estimates the mean from at most the first
+60 seconds, summing PCM integers directly without converting every sample to complex
+float. Short captures still use their complete input. The native process
 caches one mean, keyed by file identity, size, modification and change timestamps;
 reopened Android content descriptors for the unchanged file reuse it. Cancellation
 never populates the cache, and changes during preparation are reported as errors.
@@ -655,7 +659,19 @@ to a strong peak within its frequency reservation, outside the main lobe and
 at least 6 dB above its current bin. Other reservations and PRE exclusions still
 apply; the same decoder slot is reused. Strong candidates are never replaced.
 See [early weak candidate](samples/mobile-fgb-early-candidate.md).
-Normal FGB synchronization still completes at 3900 discriminator samples. If it
+Normal FGB synchronization still completes at 3900 discriminator samples. A
+failed trial with Manchester modulation can also replay 222 ms of pre-trigger I/Q once,
+from a shared history bounded to 778 ms. This recovers headers missed by delayed
+acquisition; only an exact header and zero-error BCH checks may
+replace the original result. Successful ordinary frames and acquisition counters
+remain unchanged. This replay does not depend on strong-carrier ranking, which
+can change with preroll or competing candidates. Strong candidates that fail
+ordinary PLL and Manchester decoding can also try differential Manchester
+integration at quarter-sample phase, without changing the 400 bit/s clock.
+This final fallback requires an exact enabled header, at most one correction
+across all applicable BCH checks, and at least two timings agreeing on the
+protected word. Unprotected bits are not repaired or inferred.
+If normal synchronization
 fails, only a candidate observed at least 15 dB above its local spectral floor
 can try one late-header recovery. Peak quality is monitored within +/-4 FFT bins
 of the initial coarse frequency, so an early carrier flank does not mask a later

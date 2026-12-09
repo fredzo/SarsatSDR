@@ -200,6 +200,26 @@ int main(int argc, char** argv) {
             require(reader.dc_offset() == sum / double(reference.samples.size()),
                     "Optimized DC changed PCM8, PCM16 or floating-point mean");
         }
+        recorder.configure(76800, 0, center);
+        recorder.start(open());
+        std::vector<std::uint8_t> minute(76800 * 60 * 2);
+        for (std::size_t n = 0; n < minute.size(); n += 2) {
+            minute[n] = 160;
+            minute[n + 1] = 96;
+        }
+        recorder.push(minute);
+        const std::array<std::uint8_t, 4> tail{0, 255, 0, 255};
+        recorder.push(tail);
+        recorder.stop();
+        {
+            cospas::WavReader reader(path);
+            const auto mean = reader.dc_offset();
+            require(mean && *mean == std::complex<double>(.25, -.25),
+                    "DC estimation exceeded its first-minute input budget or included later samples");
+            std::array<cospas::Sample, 1> first{};
+            require(reader.read_samples(first) == 1 && first[0] == cospas::Sample(.25f, -.25f),
+                    "Bounded DC preparation did not rewind the capture");
+        }
         std::filesystem::remove(path);
         std::cout << "I/Q WAV recording, tuner correction, restart and finalization passed\n";
         return 0;

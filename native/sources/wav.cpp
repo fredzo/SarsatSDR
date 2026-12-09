@@ -176,9 +176,10 @@ std::optional<std::complex<double>> WavReader::dc_offset(const std::function<boo
     std::array<unsigned char, 65536> buffer{};
     std::int64_t integer_i = 0, integer_q = 0;
     std::complex<double> floating{};
-    for (std::uint64_t position = 0; position < sample_count;) {
+    const auto analysis_samples = std::min(sample_count, std::uint64_t(sample_rate_hz) * 60);
+    for (std::uint64_t position = 0; position < analysis_samples;) {
         if (cancelled && cancelled()) { rewind(); return {}; }
-        const auto count = std::min<std::uint64_t>(sample_count - position, buffer.size() / alignment_);
+        const auto count = std::min<std::uint64_t>(analysis_samples - position, buffer.size() / alignment_);
         read(input_, buffer.data(), std::size_t(count) * alignment_);
         if (bits_ == 8) {
             for (std::size_t n = 0; n < count * 2; n += 2) {
@@ -201,9 +202,9 @@ std::optional<std::complex<double>> WavReader::dc_offset(const std::function<boo
         position += count;
     }
     if (cancelled && cancelled()) { rewind(); return {}; }
-    const auto mean = bits_ == 32 ? floating / double(sample_count)
+    const auto mean = bits_ == 32 ? floating / double(analysis_samples)
         : std::complex<double>(double(integer_i), double(integer_q)) /
-            (double(sample_count) * (bits_ == 8 ? 128 : 32768));
+            (double(analysis_samples) * (bits_ == 8 ? 128 : 32768));
     if (file_stamp(path_) != stamp) throw std::runtime_error("WAV changed during DC preparation");
     cache = std::pair(stamp, mean);
     rewind();

@@ -28,10 +28,12 @@
 #include <fftw3.h>
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace cospas {
 namespace {
@@ -203,6 +205,9 @@ public:
         return offset ? std::optional(frequency_ + *offset) : std::nullopt;
     }
     bool broadband() const { return broadband_; }
+    std::uint64_t start_sample() const { return start_; }
+    bool take_history_trial() { return std::exchange(history_trial_, false); }
+    void finish_trial() { runtime_ms_ = -1; }
     bool replaceable(std::uint64_t sample) const {
         return active() && !strong_ && sample >= start_ && sample - start_ <= 230400 / 10;
     }
@@ -219,13 +224,14 @@ public:
         second_.reset();
         third_.reset();
     }
-    void start(double frequency, std::uint64_t sample, float level_dbfs, float above_noise_db, bool broadband) {
+    void start(double frequency, std::uint64_t sample, float level_dbfs, float above_noise_db, bool broadband, bool strong = false) {
         broadband_ = broadband;
-        strong_ = false;
+        strong_ = strong;
         late_ = false;
         late_differential_ = false;
         late_bch_checked_ = false;
         late_frame_bits_ = 144;
+        history_trial_ = false;
         discarded_ = 0;
         frequency_ = frequency;
         level_dbfs_ = level_dbfs;
@@ -272,12 +278,14 @@ public:
                 auto frame = synchronize();
                 if (strong_ && (!frame || !acceptable(*frame))) {
                     auto recovered = recover_manchester();
+                    if (!recovered) recovered = recover_fractional_manchester();
                     if (recovered && acceptable(*recovered)) frame = std::move(recovered);
                 } else if (strong_ && frame && frame->corrected_errors[0] == 3) {
                     // At BCH capacity, confirm possible miscorrections with an exact, timing-supported word.
                     auto confirmed = recover_manchester({}, true);
                     if (confirmed) frame = std::move(confirmed);
                 }
+                if (!frame || !acceptable(*frame)) history_trial_ = modulated_carrier();
                 if (frame || !strong_) {
                     runtime_ms_ = -1;
                     return frame;
@@ -329,6 +337,18 @@ private:
             frame.corrected_errors[0] <= settings_.fgb_max_errors &&
             frame.corrected_errors[1] <= settings_.fgb_bch2_max_errors;
     }
+    bool modulated_carrier() const {
+        for (std::size_t timing = 0; timing < 18; ++timing) {
+            double real = 0, weight = 0;
+            for (auto offset = 650 + timing; offset + 18 <= count_; offset += 18) {
+                const auto product = half_product(offset);
+                real += product.real();
+                weight += std::abs(product);
+            }
+            if (weight > 0 && real < -.25 * weight) return true;
+        }
+        return false;
+    }
     std::optional<Frame> recover_manchester(std::optional<std::size_t> header = {},
                                           bool exact = false) const {
         for (int attempt = 0; attempt < 3; ++attempt) {
@@ -345,17 +365,14 @@ private:
             // Try at most one Manchester half-symbol of timing uncertainty on either side.
             std::optional<Frame> recovered;
             int support = 0;
-            for (int step = 0; step <= 16; ++step) {
+            for (int step = 0; step < 17; ++step) {
                 const int delta = step == 0 ? 0 : (step & 1 ? -(step + 1) / 2 : step / 2);
                 const auto offset = std::size_t(int(best) + delta);
                 if (offset + (late_ ? late_frame_bits_ : 144) * 18 > count_) continue;
                 auto frame = synchronize(offset, method);
                 if (!frame || !acceptable(*frame) || (exact && frame->corrected_errors[0] != 0)) continue;
                 if (recovered) {
-                    const auto end = frame->bch_count == 2 ? 144 : 106;
-                    if (frame->self_test != recovered->self_test || frame->bch_count != recovered->bch_count ||
-                        !std::equal(frame->corrected_bits.begin() + 24, frame->corrected_bits.begin() + end,
-                                    recovered->corrected_bits.begin() + 24)) return {};
+                    if (!same_protected_word(*frame, *recovered)) return {};
                 } else recovered = std::move(frame);
                 ++support;
             }
@@ -363,14 +380,47 @@ private:
         }
         return {};
     }
-    std::pair<Sample, Sample> half_sums(std::size_t offset) const {
+    static bool same_protected_word(const Frame& frame, const Frame& other) {
+        const auto end = frame.bch_count == 2 ? 144 : 106;
+        return frame.self_test == other.self_test && frame.bch_count == other.bch_count &&
+            std::equal(frame.corrected_bits.begin() + 24, frame.corrected_bits.begin() + end,
+                       other.corrected_bits.begin() + 24);
+    }
+    std::optional<Frame> recover_fractional_manchester() const {
+        std::optional<Frame> recovered;
+        int support = 0;
+        // Last resort: exact header, at most one BCH correction, and timing consensus.
+        for (int step = 0; step < 1600; ++step) {
+            const auto offset = std::size_t(800 + step / 4);
+            const float fraction = float(step % 4) / 4;
+            bool test = false;
+            if (header_errors(slice(offset, 24, Demodulation::differential, fraction), test) != 0 ||
+                (test ? !settings_.fgb_self_test : !settings_.fgb_normal)) continue;
+            auto frame = synchronize(offset, Demodulation::differential, fraction);
+            if (!frame || !acceptable(*frame) ||
+                frame->corrected_errors[0] + frame->corrected_errors[1] > 1) continue;
+            if (recovered) {
+                if (!same_protected_word(*frame, *recovered)) return {};
+                if (frame->corrected_errors[0] + frame->corrected_errors[1] <
+                    recovered->corrected_errors[0] + recovered->corrected_errors[1])
+                    recovered = std::move(frame);
+            } else recovered = std::move(frame);
+            ++support;
+        }
+        return support >= 2 ? std::move(recovered) : std::nullopt;
+    }
+    std::pair<Sample, Sample> half_sums(std::size_t offset, float fraction = 0) const {
         Sample first{}, second{};
         for (int n = 1; n < 8; ++n) first += carrier_[offset + std::size_t(n)];
         for (int n = 10; n < 17; ++n) second += carrier_[offset + std::size_t(n)];
+        if (fraction != 0) {
+            first += fraction * (carrier_[offset + 8] - carrier_[offset + 1]);
+            second += fraction * (carrier_[offset + 17] - carrier_[offset + 10]);
+        }
         return {first, second};
     }
-    Sample half_product(std::size_t offset) const {
-        const auto [first, second] = half_sums(offset);
+    Sample half_product(std::size_t offset, float fraction = 0) const {
+        const auto [first, second] = half_sums(offset, fraction);
         // Remove residual carrier rotation between Manchester halves, not the PLL's data phase.
         const float rotation = -9 * frequency_average_;
         return first * std::conj(second) * Sample(std::cos(rotation), std::sin(rotation));
@@ -412,12 +462,14 @@ private:
         }
         return score / 288.0f;
     }
-    Bits slice(std::size_t offset, std::size_t length = 144, Demodulation method = Demodulation::pll) const {
+    Bits slice(std::size_t offset, std::size_t length = 144, Demodulation method = Demodulation::pll,
+               float fraction = 0) const {
         Bits bits(length);
         for (std::size_t bit = 0; bit < bits.size(); ++bit) {
             if (method != Demodulation::pll) {
                 const auto position = offset + bit * 18;
-                bits[bit] = (method == Demodulation::coherent ? coherent_value(position) : half_product(position).imag()) > 0;
+                bits[bit] = (method == Demodulation::coherent ? coherent_value(position) :
+                    half_product(position, fraction).imag()) > 0;
                 continue;
             }
             float first = 0, second = 0;
@@ -469,7 +521,7 @@ private:
     }
     static int header_errors(const Bits& bits, bool& self_test) { return fgb_header_errors(bits, self_test); }
     std::optional<Frame> synchronize(std::optional<std::size_t> header = {},
-                                    Demodulation method = Demodulation::pll) const {
+                                    Demodulation method = Demodulation::pll, float fraction = 0) const {
         std::size_t best = header.value_or(800);
         float score = 0;
         if (!header) {
@@ -479,7 +531,7 @@ private:
             }
         }
         const auto length = late_ ? late_frame_bits_ : 144;
-        Bits bits = slice(best, length, method);
+        Bits bits = slice(best, length, method, fraction);
         std::size_t bit_start = best;
         bool self_test = false;
         int errors = header_errors(bits, self_test);
@@ -487,7 +539,7 @@ private:
             for (const int delta : {-18, 18}) {
                 const auto offset = static_cast<std::size_t>(static_cast<int>(best) + delta);
                 if (offset + length * 18 > count_) continue;
-                auto alternative = slice(offset, length, method);
+                auto alternative = slice(offset, length, method, fraction);
                 bool alternative_test = false;
                 const int alternative_errors = header_errors(alternative, alternative_test);
                 if (alternative_errors < errors) {
@@ -522,7 +574,7 @@ private:
         frame.generation = 1;
         frame.self_test = self_test;
         frame.header_errors = errors;
-        frame.fgb_bit_start_sample = static_cast<int>(bit_start);
+        frame.fgb_bit_start_sample = static_cast<int>(bit_start) + int(std::lround(fraction));
         frame.bch_count = has_bch2 ? 2 : 1;
         frame.time_seconds = double(start_) / 230400.0 + double(discarded_) / 7200.0;
         frame.frequency_offset_hz = frequency_;
@@ -541,7 +593,7 @@ private:
     FirDecimator first_, second_, third_;
     float runtime_ms_{-201};
     float level_dbfs_{}, above_noise_db_{};
-    bool broadband_{}, strong_{}, late_{}, late_bch_checked_{};
+    bool broadband_{}, strong_{}, late_{}, late_bch_checked_{}, history_trial_{};
     bool late_differential_{};
     double frequency_{}, nco_phase_{};
     float phase_{}, frequency_error_{}, frequency_average_{};
@@ -557,6 +609,8 @@ private:
 };
 
 class FgbDecoder {
+    static constexpr std::size_t pre_trigger_blocks = 32;
+    static constexpr std::size_t history_blocks = 112;
 public:
     FgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
         : settings(configuration), diagnostics(counters), fft(2048), frame_gate(settings),
@@ -580,10 +634,14 @@ public:
         available = 0;
         base = 0;
         frame_gate.reset();
+        history.clear();
         for (auto& channel : channels) channel.reset();
     }
     void process(std::span<const Sample> block, std::vector<Frame>& frames) {
         if (block.size() != 1600) throw std::logic_error("Invalid FGB processing block");
+        history.emplace_back();
+        std::copy(block.begin(), block.end(), history.back().begin());
+        if (history.size() > history_blocks) history.pop_front();
         const auto active_channels = std::span(channels).first(std::size_t(settings.fgb_max_candidates));
         for (std::size_t n = 0; n < 800; ++n) spectrum_buffer[available + n] = block[n * 2];
         available += 800;
@@ -659,6 +717,26 @@ public:
         }
         for (auto& channel : active_channels) {
             auto frame = channel.process(block);
+            if (channel.take_history_trial() && channel.start_sample() >= pre_trigger_blocks * 1600) {
+                const auto replay_start = channel.start_sample() - pre_trigger_blocks * 1600;
+                const auto history_start = base + 1600 - history.size() * 1600;
+                if (replay_start >= history_start) {
+                    // A late detector can start after the header; retry once with retained pre-trigger I/Q.
+                    DecodeDiagnostics replay_diagnostics;
+                    FgbChannel replay(settings, replay_diagnostics);
+                    replay.start(channel.frequency(), replay_start, channel.level_dbfs(), channel.above_noise_db(), channel.broadband(), true);
+                    for (auto n = std::size_t((replay_start - history_start) / 1600); n < history.size(); ++n) {
+                        auto recovered = replay.process(history[n]);
+                        if (recovered && recovered->header_errors == 0 && recovered->bch_valid[0] &&
+                            recovered->bch_valid[1] && recovered->corrected_errors[0] == 0 &&
+                            recovered->corrected_errors[1] == 0) {
+                            frame = std::move(recovered);
+                            channel.finish_trial();
+                            break;
+                        }
+                    }
+                }
+            }
             if (!frame) continue;
             const auto foreign = channel.foreign_carrier(*frame);
             frame_gate.accept(std::move(*frame), foreign, base, frames);
@@ -681,6 +759,7 @@ private:
     std::array<float, 2048> window{};
     std::array<FgbChannel, fgb_channel_count> channels;
     std::array<Sample, 2848> spectrum_buffer{};
+    std::deque<std::array<Sample, 1600>> history;
     std::size_t available{};
     std::uint64_t base{};
 };

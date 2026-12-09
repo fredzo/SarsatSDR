@@ -29,7 +29,8 @@ export function useReceptionPreferences(onError: (message: string) => void) {
   return useStoredPreferences(storageKey, receptionPreferencesSchema, onError);
 }
 
-export function useStoredPreferences<T extends object>(key: string, schema: z.ZodType<T>, onError: (message: string) => void) {
+export function useStoredPreferences<T extends object>(key: string, schema: z.ZodType<T>, onError: (message: string) => void,
+  storageSchema: z.ZodType<T> = schema) {
   const [preferences, setPreferences] = useState(() => schema.parse({}));
   const [ready, setReady] = useState(false);
   const current = useRef(preferences);
@@ -38,7 +39,7 @@ export function useStoredPreferences<T extends object>(key: string, schema: z.Zo
     let active = true;
     void AsyncStorage.getItem(key).then(value => {
       if (!active) return;
-      const restored = schema.parse(value === null ? {} : JSON.parse(value));
+      const restored = storageSchema.parse(value === null ? {} : JSON.parse(value));
       current.current = restored;
       setPreferences(restored);
       const normalized = JSON.stringify(restored);
@@ -49,7 +50,7 @@ export function useStoredPreferences<T extends object>(key: string, schema: z.Zo
       if (active) onError(`Could not load ${key}: ${String(reason)}`);
     }).finally(() => { if (active) setReady(true); });
     return () => { active = false; };
-  }, [key, schema, onError]);
+  }, [key, storageSchema, onError]);
 
   const replace = useCallback((values: Partial<T>) => {
     if (!ready) return;
@@ -60,9 +61,9 @@ export function useStoredPreferences<T extends object>(key: string, schema: z.Zo
     }
     current.current = next.data;
     setPreferences(next.data);
-    writes.current = writes.current.then(() => AsyncStorage.setItem(key, JSON.stringify(next.data)))
+    writes.current = writes.current.then(() => AsyncStorage.setItem(key, JSON.stringify(storageSchema.parse(next.data))))
       .catch(reason => onError(`Could not save ${key}: ${String(reason)}`));
-  }, [ready, key, schema, onError]);
+  }, [ready, key, schema, storageSchema, onError]);
   const change = useCallback(<K extends keyof T>(field: K, value: T[K]) => {
     replace({ ...current.current, [field]: value });
   }, [replace]);

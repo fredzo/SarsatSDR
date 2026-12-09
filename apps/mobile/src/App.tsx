@@ -43,7 +43,7 @@ import type { Transport } from "./transport-types";
 import { AcquisitionSpinner, type CountdownStart } from "./AcquisitionSpinner";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema, type ReceptionPreferences } from "./reception-preferences";
 import { useReceptionPreferences, useStoredPreferences } from "./use-reception-preferences";
-import { appPreferencesSchema, formatDecoderNumber } from "./app-preferences";
+import { appPreferencesSchema, formatDecoderNumber, storedAppPreferencesSchema } from "./app-preferences";
 import { useReceptionAudio } from "./use-reception-audio";
 import { createFmAudio } from "./fm-audio";
 import { OfficialDecoder } from "./OfficialDecoder";
@@ -903,7 +903,7 @@ export default function App() {
   const { preferences: reception, current: receptionRef, ready: receptionReady, change: changeReception,
     replace: replaceReception } = useReceptionPreferences(setError);
   const { preferences: saved, current: savedRef, ready: savedReady, change: changeSaved,
-    replace: replaceSaved } = useStoredPreferences("sarsat.app-preferences", appPreferencesSchema, setError);
+    replace: replaceSaved } = useStoredPreferences("sarsat.app-preferences", appPreferencesSchema, setError, storedAppPreferencesSchema);
   const { settings, center, gain, agc, sample, useSampleProfile, removeDc, preroll, base, range,
     fftAutomatic, waterfallAutomatic, calibrationDb, average, waterfallSpeed } = saved;
   const preferencesReady = receptionReady && savedReady;
@@ -982,17 +982,18 @@ export default function App() {
   const [receiverHeight, setReceiverHeight] = useState(0);
   const [device, setDevice] = useState("");
   const [transport, setTransport] = useState<Transport | null>(null);
+  const captureAvailable = !!info?.samples.includes(sample);
   const [frameSource] = useState({ label: null as string | null, centerHz: 406050000 });
   useEffect(() => {
     let active = true;
     setCaptureDuration(null);
     setPlayerPosition(0);
     setPlayerSeekPreview(null);
-    if (transport && sample) void transport.captureDuration(sample).then(duration => {
+    if (savedReady && transport && captureAvailable) void transport.captureDuration(sample).then(duration => {
       if (active) setCaptureDuration(duration);
     }).catch(reason => { if (active) setError(`Could not read capture: ${String(reason)}`); });
     return () => { active = false; };
-  }, [transport, sample, captureRevision]);
+  }, [savedReady, transport, sample, captureAvailable, captureRevision]);
 
   async function refresh(target = transport) {
     if (!target) return;
@@ -1393,7 +1394,7 @@ export default function App() {
                     disabled={status !== "running" || !!recordingFile || recordingPending || !transport?.startRecording}
                     onPress={() => { void changeRecording(true); }} />
                 : <Button kind="primary" icon={Play} title={playbackActive ? prerollRemaining ? "PREROLL" : "PLAYING" : "PLAY"}
-                    disabled={busy || historyPending || !historyReady || !connected || !info || !settings || !preferencesReady}
+                    disabled={busy || historyPending || !historyReady || !connected || !info || !settings || !preferencesReady || !captureAvailable}
                     onPress={() => { void start("sample"); }} />}</View>
               <View style={s.fill}><Button icon={Square} title="STOP"
                 disabled={recordingPending || status === "stopping" || (!busy && playerPosition === 0)}

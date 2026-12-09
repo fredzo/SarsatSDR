@@ -21,6 +21,8 @@
 import { z } from "zod";
 import { settingsSchema } from "@sarsat/shared/protocol";
 
+const defaultSample = "sgb.wav";
+
 export function formatDecoderNumber(value: number) {
   if (!Number.isFinite(value)) throw new RangeError("Invalid decoder number");
   const nativeValue = Math.fround(value);
@@ -38,7 +40,7 @@ export const appPreferencesSchema = z.object({
   center: z.number().finite().min(100).max(999).default(406.05),
   gain: z.number().int().min(0).max(11).default(8),
   agc: z.boolean().default(true),
-  sample: z.string().max(128).default("sgb.wav"),
+  sample: z.string().max(128).default(defaultSample),
   useSampleProfile: z.boolean().default(true),
   removeDc: z.boolean().default(false),
   preroll: z.number().int().min(0).max(10000).default(0),
@@ -50,3 +52,6 @@ export const appPreferencesSchema = z.object({
   average: z.number().min(.01).max(.99).default(.5),
   waterfallSpeed: z.number().min(.25).max(4).default(1),
 });
+
+export const storedAppPreferencesSchema = appPreferencesSchema.transform(preferences =>
+  preferences.sample.startsWith("file/") ? { ...preferences, sample: defaultSample } : preferences);

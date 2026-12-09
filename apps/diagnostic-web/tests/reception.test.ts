@@ -23,7 +23,7 @@ import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { frameNotification, isFrameFiltered, startsFgbCountdown, receptionPreferencesSchema } from "../../mobile/src/reception-preferences";
 import { FgbCountdown } from "../../mobile/src/fgb-countdown";
-import { appPreferencesSchema, formatDecoderNumber } from "../../mobile/src/app-preferences";
+import { appPreferencesSchema, formatDecoderNumber, storedAppPreferencesSchema } from "../../mobile/src/app-preferences";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { settingsSchema } from "@sarsat/shared/protocol";
@@ -75,6 +75,17 @@ test("Frame notification checks every BCH and prioritizes active display filters
   assert.equal(frameNotification(frame(1, "EPIRB", false), { ...preferences, filterInvalid: true }), "filtered");
   assert.equal(frameNotification(frame(2, "SYSTM", false), { ...preferences, filterOrbitographic: true }), "filtered");
   assert.equal(frameNotification(frame(1, "ORB"), { ...preferences, notifications: false, filterOrbitographic: true }), "filtered");
+});
+
+test("External WAV selections remain live but restore a bundled capture on restart", () => {
+  const live = appPreferencesSchema.parse({ sample: "file/field.wav", removeDc: true, preroll: 1000 });
+  const stored = storedAppPreferencesSchema.parse(live);
+  assert.equal(live.sample, "file/field.wav");
+  assert.deepEqual(stored, { ...live, sample: appPreferencesSchema.parse({}).sample });
+  assert.deepEqual(storedAppPreferencesSchema.parse(JSON.parse(JSON.stringify(live))), stored,
+    "Legacy persisted external selections must migrate without registering stale WAVs");
+  const bundled = appPreferencesSchema.parse({ ...live, sample: "fgb.wav" });
+  assert.deepEqual(storedAppPreferencesSchema.parse(bundled), bundled);
 });
 
 test("Notification categories can be muted independently without falling back to another sound", () => {
