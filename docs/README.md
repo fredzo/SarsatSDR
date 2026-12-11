@@ -554,7 +554,7 @@ browser; supporting the project is optional and the application is free to use.
 <td valign="top">
 <ol>
 <li><strong>Filter invalid frames.</strong> Hides frames with failed BCH checks, applicable correction-limit failures, or an unknown country (UNK). The stored messages remain available when the filter is disabled and are still exported.</li>
-<li><strong>Filter system frames.</strong> Hides FGB ORB and SGB SYSTM messages. Turn it off when exploring bundled system-beacon examples.</li>
+<li><strong>Filter system frames.</strong> Hides FGB ORB and SGB SYSTM messages when enabled.</li>
 <li><strong>Filtering defaults.</strong> Restores both display filters and all six FGB frequency filters after confirmation. Stop acquisition first.</li>
 <li><strong>FGB FM demodulation.</strong> Enables audio for the next acquisition/playback start. The independent FM volume defaults to 50%. Hearing FM does not imply successful synchronization or BCH decoding.</li>
 <li><strong>Notifications.</strong> Independent <strong>Valid frames</strong>, <strong>Invalid frames</strong>, and <strong>Filtered frames</strong> checkboxes, all enabled by default, select distinct sounds. Unknown countries (UNK) count as invalid. Filtered takes precedence over valid/invalid; disabling its sound does not play another category instead. Notification volume follows the three checkboxes and also controls countdown beeps.</li>
@@ -566,8 +566,8 @@ browser; supporting the project is optional and the application is free to use.
 </tr>
 </table>
 
-Invalid and system frame filters are **enabled by default**; they are deliberately disabled in these
-screenshots to show system/test traffic and invalid frames.
+The invalid frame filter is **enabled by default**; the system frame filter is **disabled by default**.
+The screenshots show both disabled to display system/test traffic and invalid frames.
 The invalid/system filters affect presentation, not RF acquisition. FGB FM audio is muted for
 the first two seconds of live acquisition while the frontend settles.
 
@@ -596,11 +596,11 @@ Default bands at the default **406.050 MHz** acquisition center:
 
 | Frequency at 406.050 MHz acquisition center | Deviation | Enabled | pre-decoder |
 |---|---|---|---|
-| 406.022 MHz | +/-1 kHz | Yes | No |
+| 406.022 MHz | +/-1 kHz | No | No |
 | 406.031 MHz | +/-1 kHz | No | No |
-| 406.034 MHz | +/-1 kHz | Yes | No |
+| 406.034 MHz | +/-1 kHz | No | No |
 | 406.049 MHz | +/-1 kHz | No | No |
-| 406.052 MHz | +/-1 kHz | Yes | No |
+| 406.052 MHz | +/-1 kHz | No | No |
 | 406.061 MHz | +/-2 kHz | Yes | Yes |
 
 Band edges are included. These filters only apply to FGB, not SGB. Offsets are
@@ -739,7 +739,9 @@ a known payload. If no exact confirmation exists, the normal result is retained.
 Strong, quality-accepted SGB candidates with failed BCH can try three alternate
 PLL passes. If necessary, bounded joint I/Q polarity reconstruction uses measured
 PLL stress, preceding-symbol signal strength and exact BCH parity, accepting
-**zero corrections only**. Neither
+**zero corrections only**. Strong candidates rejected by quality or still
+failing BCH can also retry with a slower frequency loop; those retries retain
+the configured quality check and require exact BCH parity. Neither
 the quality gate nor normal BCH limits are relaxed. Severe fading and complex
 slips can still prevent decoding. The investigated burst at 459 s now decodes
 without BCH corrections; the small FGB bursts near 8 s and 35 s are also covered

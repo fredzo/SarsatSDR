@@ -938,7 +938,7 @@ class SgbDecoder {
 public:
     SgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
         : settings(configuration), diagnostics(counters), fft(512), inverse(512) {}
-    void reset() { last_start = {}; last_recovery = {}; activity.reset(); }
+    void reset() { last_start = {}; last_recovery = {}; last_quality_recovery = {}; activity.reset(); }
     void process(std::span<const Sample> signal, std::size_t block, std::uint64_t origin,
                  std::vector<Frame>& frames) {
         for (int n = 0; n < 512; ++n) fft.set(n, signal[block + std::size_t(n)]);
@@ -981,6 +981,26 @@ public:
             const auto acceptable = [&](const Frame& value) {
                 return value.bch_valid[0] && value.corrected_errors[0] <= settings.sgb_max_errors;
             };
+            const auto retry_slow_frequency = [&]() -> std::optional<Frame> {
+                if (settings.sgb_frequency_gain == 1.0f) return {};
+                auto retry_settings = settings;
+                retry_settings.sgb_frequency_gain = 1.0f;
+                const std::array<std::array<float, 2>, 4> profiles{{
+                    {settings.sgb_phase_gain, settings.sgb_filter},
+                    {settings.sgb_phase_gain, 0}, {1.6f, .25f}, {2.0f, .25f}
+                }};
+                for (const auto& profile : profiles) {
+                    retry_settings.sgb_phase_gain = profile[0];
+                    retry_settings.sgb_filter = profile[1];
+                    DecodeDiagnostics retry_diagnostics;
+                    auto retry = despread(signal, start, mode == 1, best_frequency, best_score,
+                                          retry_settings, retry_diagnostics, true);
+                    if (retry && ((acceptable(*retry) && retry->corrected_errors[0] == 0) ||
+                                  restore_sgb_polarity(*retry)))
+                        return retry;
+                }
+                return {};
+            };
             auto& recovery_start = last_recovery[std::size_t(mode)];
             if (frame && !acceptable(*frame) && best_score >= std::max(70.0f, 2 * settings.sgb_detection_threshold) &&
                 (!recovery_start || std::abs(double(absolute_start) - double(*recovery_start)) >= 76800 * .8)) {
@@ -1005,6 +1025,16 @@ public:
                 if (!acceptable(*frame))
                     for (auto& retry : failed)
                         if (restore_sgb_polarity(retry)) { frame = std::move(retry); break; }
+                if (!acceptable(*frame)) {
+                    if (auto retry = retry_slow_frequency()) frame = std::move(retry);
+                }
+            } else if (!frame && best_score >= std::max(70.0f, 2 * settings.sgb_detection_threshold)) {
+                auto& quality_recovery = last_quality_recovery[std::size_t(mode)];
+                if (!quality_recovery ||
+                    std::abs(double(absolute_start) - double(*quality_recovery)) >= 76800 * .8) {
+                    quality_recovery = absolute_start;
+                    frame = retry_slow_frequency();
+                }
             }
             if (frame && !acceptable(*frame) && !settings.show_bch_failures) {
                 ++diagnostics.sgb_bch_rejections;
@@ -1024,6 +1054,7 @@ private:
     std::array<Sample, 512> spectrum{};
     std::array<std::optional<std::uint64_t>, 2> last_start{};
     std::array<std::optional<std::uint64_t>, 2> last_recovery{};
+    std::array<std::optional<std::uint64_t>, 2> last_quality_recovery{};
     SgbCandidateActivity activity;
 };
 

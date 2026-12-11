@@ -74,9 +74,11 @@ from the command line without a graphical interface.
   the shared volume
   is adjustable. `Filter invalid frames` (BCH KO, applicable correction-limit failures,
   or UNK country) and `Filter system frames` (FGB ORB / SGB SYSTM) display filters
-  are reversible without losing stored frames or excluding them from exports.
+  are reversible without losing stored frames or excluding them from exports. Invalid
+  frames are filtered by default; system frames are not.
   Six center-relative FGB frequency filters support application-side filtering or
-  pre-decoder candidate exclusion; see the [application guide](docs/README.md#settings)
+  pre-decoder candidate exclusion. Only 406.061 MHz +/-2 kHz is enabled by default,
+  in pre-decoder mode; see the [application guide](docs/README.md#settings)
   for frequencies and defaults. FGB max candidates defaults to 5; its ten-LED meter
   scales proportionally to the configured limit.
 - Acquisition spinner and a default 50 s FGB countdown, restarted by each
@@ -747,6 +749,10 @@ rejected. Reconstruction accepts **zero BCH corrections only**, without a known
 payload. Recovered I/Q signs follow the reconstructed raw decisions. This
 recovers the multi-slip cases at 444 s and 459 s; no unrestricted polarity
 search or lower quality gate is used.
+Strong candidates rejected by quality or still failing BCH can also retry these
+PLL profiles with frequency gain 1. Each retry retains the configured quality gate and is
+accepted only with exact BCH parity, directly or after polarity reconstruction.
+Quality-rejected retries have a separate 0.8 s limit per PRN mode.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),

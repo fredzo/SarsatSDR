@@ -101,6 +101,24 @@ int main(int argc, char** argv) {
                 stream.diagnostics().sgb_bch_rejections == diagnostics.sgb_bch_rejections &&
                 stream.diagnostics().sgb_max_detection_level == diagnostics.sgb_max_detection_level,
                 "Chunking changed acquisition diagnostics");
+        {
+            const auto self_test = cospas::read_wav(std::filesystem::path(argv[1]).parent_path() / "sgb-self-test.wav");
+            for (const float gain : {100.0f, 1000.0f}) {
+                auto retry_settings = settings;
+                retry_settings.sgb_frequency_gain = gain;
+                const auto frames = cospas::decode(self_test.samples, self_test.sample_rate_hz, retry_settings);
+                require(frames.size() == 1 && frames[0].self_test && frames[0].bch_valid[0] &&
+                        frames[0].corrected_errors[0] == 0 &&
+                        cospas::hex(frames[0].corrected_bits, true) ==
+                            "8039823D38C95CD5500BAAB0000000000007FFF000007FE0058129B30C1E32A",
+                        "Strong SGB recovery failed exact BCH validation");
+                cospas::StreamDecoder retry_stream(self_test.sample_rate_hz, retry_settings);
+                std::vector<cospas::Frame> chunked;
+                feed(retry_stream, self_test.samples, chunked);
+                retry_stream.finish(chunked);
+                compare(frames, chunked);
+            }
+        }
         rejected([&] { stream.finish(actual); });
         rejected([&] { stream.push({}, actual); });
 

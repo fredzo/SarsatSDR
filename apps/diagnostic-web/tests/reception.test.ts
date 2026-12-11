@@ -124,8 +124,27 @@ test("Unknown countries are invalid for filtering and notifications in both gene
   }
 });
 
+test("Default filtering hides invalid frames and excludes only the 406.061 MHz band before decoding", () => {
+  const defaults = receptionPreferencesSchema.parse({});
+  assert.equal(defaults.filterInvalid, true);
+  assert.equal(defaults.filterOrbitographic, false);
+  assert.deepEqual(defaults.fgbFrequencyFilters.filter(filter => filter.enabled),
+    [{ offsetHz: 11000, deviationHz: 2000, enabled: true, preDecoder: true }]);
+  assert.equal(isFrameFiltered(frame(1, "ORB"), defaults), false);
+  assert.equal(isFrameFiltered(frame(2, "SYSTM"), defaults), false);
+  assert.equal(isFrameFiltered(frame(1, "EPIRB", false), defaults), true);
+  for (const offset of [-28000, -19000, -16000, -1000, 2000])
+    assert.equal(isFrameFiltered({ ...frame(1, "EPIRB"), frequencyOffsetHz: offset }, defaults), false);
+  assert.equal(isFrameFiltered({ ...frame(1, "EPIRB"), frequencyOffsetHz: 11000 }, defaults), true);
+  const saved = { ...defaults, filterInvalid: false, filterOrbitographic: true,
+    fgbFrequencyFilters: defaults.fgbFrequencyFilters.map((filter, index) => ({ ...filter, enabled: index === 0 })) };
+  assert.deepEqual(receptionPreferencesSchema.parse(JSON.parse(JSON.stringify(saved))), saved);
+});
+
 test("Six FGB frequency filters use inclusive center-relative bands, never SGB, and remain reversible", () => {
-  const preferences = receptionPreferencesSchema.parse({ filterInvalid: false, filterOrbitographic: false });
+  const defaults = receptionPreferencesSchema.parse({ filterInvalid: false, filterOrbitographic: false });
+  const preferences = { ...defaults, fgbFrequencyFilters: defaults.fgbFrequencyFilters.map((filter, index) =>
+    index === 0 ? { ...filter, enabled: true } : filter) };
   const received = { ...frame(1, "EPIRB"), frequencyOffsetHz: -28000 };
   for (const offset of [-29000, -28000, -27000])
     assert.equal(isFrameFiltered({ ...received, frequencyOffsetHz: offset }, preferences), true);

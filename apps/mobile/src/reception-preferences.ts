@@ -26,11 +26,11 @@ const frequencyFilterSchema = fgbFrequencyBandSchema.extend({
   preDecoder: z.boolean(),
 });
 const defaultFrequencyFilters = [
-  { offsetHz: -28000, deviationHz: 1000, enabled: true, preDecoder: false },
+  { offsetHz: -28000, deviationHz: 1000, enabled: false, preDecoder: false },
   { offsetHz: -19000, deviationHz: 1000, enabled: false, preDecoder: false },
-  { offsetHz: -16000, deviationHz: 1000, enabled: true, preDecoder: false },
+  { offsetHz: -16000, deviationHz: 1000, enabled: false, preDecoder: false },
   { offsetHz: -1000, deviationHz: 1000, enabled: false, preDecoder: false },
-  { offsetHz: 2000, deviationHz: 1000, enabled: true, preDecoder: false },
+  { offsetHz: 2000, deviationHz: 1000, enabled: false, preDecoder: false },
   { offsetHz: 11000, deviationHz: 2000, enabled: true, preDecoder: true },
 ];
 
@@ -42,7 +42,7 @@ export const receptionPreferencesSchema = z.object({
   fgbFm: z.boolean().default(true),
   fgbFmVolume: z.number().finite().min(0).max(1).default(.5),
   filterInvalid: z.boolean().default(true),
-  filterOrbitographic: z.boolean().default(true),
+  filterOrbitographic: z.boolean().default(false),
   fgbFrequencyFilters: z.array(frequencyFilterSchema).length(6).default(defaultFrequencyFilters),
   countdown: z.boolean().default(true),
   countdownSeconds: z.number().int().min(1).max(3600).default(50),
