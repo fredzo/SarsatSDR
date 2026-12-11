@@ -56,7 +56,11 @@ class SarsatNativeModule : Module() {
   private var connection: UsbDeviceConnection? = null
   private var fmTrack: AudioTrack? = null
   @Volatile private var rtlActive = false
-  private data class Recording(val uri: Uri, val descriptor: ParcelFileDescriptor, val name: String)
+  private var rtlCenterHz: String? = null
+  private data class ReceiverIdentity(val vendor: Int, val product: Int, val serial: String?)
+  private var receiverIdentity: ReceiverIdentity? = null
+  private data class Recording(val uri: Uri, val descriptor: ParcelFileDescriptor, val name: String,
+                               val centerHz: String?)
   private val recordingLock = Any()
   private var recording: Recording? = null
 
@@ -85,7 +89,7 @@ class SarsatNativeModule : Module() {
         cursor.getString(0)
       } ?: throw CodedException("Could not read the I/Q capture filename")
       NativeEngine.startRecording(opened.fd)
-      recording = Recording(uri, opened, storedName)
+      recording = Recording(uri, opened, storedName, rtlCenterHz)
       sendEvent("onRecording", mapOf("file" to storedName))
     } catch (error: Exception) {
       try { descriptor?.close() } catch (cleanup: Exception) { error.addSuppressed(cleanup) }
@@ -104,9 +108,16 @@ class SarsatNativeModule : Module() {
         throw CodedException("Could not publish the I/Q WAV capture")
       sendEvent("onRecording", mapOf("file" to null, "saved" to "Download/SarsatSDR/${current.name}"))
     } catch (error: Exception) {
-      try { context.contentResolver.delete(current.uri, null, null) } catch (cleanup: Exception) { error.addSuppressed(cleanup) }
       sendEvent("onRecording", mapOf("file" to null))
-      throw error
+      throw CodedException("Could not finalize I/Q capture; output retained in Download/SarsatSDR/${current.name}: ${error.message}")
+    }
+  }
+
+  private fun finishSession() {
+    try { finishRecording() }
+    finally {
+      receiverIdentity = null
+      context.stopService(Intent(context, ReceptionService::class.java))
     }
   }
 
@@ -159,6 +170,7 @@ class SarsatNativeModule : Module() {
   private fun runCapture(arguments: List<String>, promise: Promise, rtl: Boolean,
                          inputDescriptor: ParcelFileDescriptor? = null) {
     rtlActive = rtl
+    rtlCenterHz = if (rtl) arguments.getOrNull(arguments.indexOf("--frequency-hz") + 1) else null
     engine = thread(name = "sarsat-engine") {
       val sink = object : NativeEngine.Sink {
         override fun onLine(stream: Int, bytes: ByteArray) {
@@ -172,17 +184,12 @@ class SarsatNativeModule : Module() {
         sendEvent("onLine", mapOf("stream" to 2, "line" to "cospas-cli: ${error.message}"))
       } finally {
         rtlActive = false
-        try { finishRecording() } catch (error: Exception) {
-          code = 1
-          sendEvent("onLine", mapOf("stream" to 2, "line" to "I/Q recording: ${error.message}"))
-        }
         connection?.close()
         connection = null
         try { inputDescriptor?.close() } catch (error: Exception) {
           code = 1
           sendEvent("onLine", mapOf("stream" to 2, "line" to "WAV input: ${error.message}"))
         }
-        if (rtl) context.stopService(Intent(context, ReceptionService::class.java))
         engine = null
         sendEvent("onExit", mapOf("code" to code))
       }
@@ -276,6 +283,12 @@ class SarsatNativeModule : Module() {
 
     AsyncFunction("start") { arguments: List<String>, promise: Promise ->
       if (engine != null) return@AsyncFunction promise.reject(CodedException("Session already active"))
+      synchronized(recordingLock) {
+        val current = recording
+        val center = arguments.getOrNull(arguments.indexOf("--frequency-hz") + 1)
+        if (current != null && (arguments.firstOrNull() != "receive" || current.centerHz != center))
+          finishRecording()
+      }
       if (arguments.firstOrNull() != "receive") {
         val inputIndex = arguments.indexOf("--input") + 1
         val input = arguments.getOrNull(inputIndex)
@@ -295,13 +308,24 @@ class SarsatNativeModule : Module() {
       }
       val bus = arguments.indexOf("--bus").takeIf { it >= 0 }?.let { arguments[it + 1].toInt() }
       val address = arguments.indexOf("--address").takeIf { it >= 0 }?.let { arguments[it + 1].toInt() }
-      val candidates = devices().filter { bus == null || location(it) == (bus to address) }
+      var candidates = devices().filter { bus == null || location(it) == (bus to address) }
+      val identity = receiverIdentity
+      val relocated = candidates.isEmpty() && identity?.serial != null
+      if (relocated && identity != null)
+        candidates = devices().filter { it.vendorId == identity.vendor && it.productId == identity.product }
+      if (candidates.isEmpty())
+        return@AsyncFunction promise.reject(CodedException("Selected RTL-SDR USB device is unavailable"))
       val device = candidates.singleOrNull()
         ?: return@AsyncFunction promise.reject(CodedException("Connect a single compatible RTL-SDR device (OTG)"))
       withUsbPermission(device, granted = {
+        val serial = device.serialNumber
+        if (identity != null && (device.vendorId != identity.vendor || device.productId != identity.product ||
+            (identity.serial != null && serial != identity.serial)))
+          return@withUsbPermission promise.reject(CodedException("Selected RTL-SDR USB device is unavailable; receiver serial does not match"))
         val opened = usb.openDevice(device)
           ?: return@withUsbPermission promise.reject(CodedException("Could not open the RTL-SDR USB device"))
         connection = opened
+        receiverIdentity = ReceiverIdentity(device.vendorId, device.productId, serial)
         val filtered = mutableListOf<String>()
         var n = 0
         while (n < arguments.size) {
@@ -318,9 +342,15 @@ class SarsatNativeModule : Module() {
     Function("setPlaybackSpeed") { speed: Int -> NativeEngine.setPlaybackSpeed(speed) }
     AsyncFunction("startRecording") { startRecording() }
     AsyncFunction("stopRecording") { finishRecording() }
+    AsyncFunction("finishSession") { finishSession() }
     Function("writeFm") { pcm: String, volume: Double -> writeFm(pcm, volume) }
     Function("setFmVolume") { volume: Double -> setFmVolume(volume) }
     Function("resetFm") { resetFm() }
-    OnDestroy { resetFm() }
+    OnDestroy {
+      resetFm()
+      NativeEngine.stop()
+      try { finishSession() }
+      catch (error: Exception) { android.util.Log.e("SarsatNative", "Could not finalize I/Q capture on shutdown", error) }
+    }
   }
 }

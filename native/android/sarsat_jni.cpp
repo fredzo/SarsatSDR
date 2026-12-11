@@ -111,7 +111,7 @@ Java_expo_modules_sarsatnative_NativeEngine_run(JNIEnv* env, jobject, jobjectArr
         auto* old_err = std::cerr.rdbuf(&err);
         code = cospas_cli_run(int(argv.size()), argv.data());
         if (values.size() > 1 && values[1] == "receive") {
-            try { cospas::iq_recorder().finish_session(); }
+            try { cospas::iq_recorder().pause_session(); }
             catch (const std::exception& error) {
                 std::cerr << "I/Q recording: " << error.what() << '\n';
                 code = 1;

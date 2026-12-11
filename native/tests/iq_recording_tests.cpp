@@ -63,7 +63,16 @@ int main(int argc, char** argv) {
         }
         recorder.start(open());
         recorder.push(std::span(input).first(4006));
+        recorder.pause_session();
+        recorder.pause_session();
+        require(recorder.samples() == 2003, "Pausing lost the recorded sample position");
+        require_error([&] { recorder.configure(rate, -70000, center + 1); });
+        require_error([&] { recorder.configure(rate / 2, -70000, center); });
+        recorder.configure(rate, -70000, center);
+        require(recorder.samples() == 2003, "Acquisition recovery reset the recording position");
         recorder.push(std::span(input).subspan(4006, 19724));
+        recorder.pause_session();
+        recorder.configure(rate, -70000, center);
         recorder.push(std::span(input).subspan(23730));
         recorder.stop();
         recorder.stop();
@@ -117,6 +126,7 @@ int main(int argc, char** argv) {
         }
         recorder.start(open());
         recorder.push(std::span(input).first(200));
+        recorder.pause_session();
         recorder.finish_session();
         require(cospas::read_wav(path).samples.size() == 100, "Session exit did not finalize the WAV");
         require_error([&] { recorder.start(open()); });

@@ -79,6 +79,8 @@ export class SessionCore {
   private engine: EngineProcess | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
+  private recoveryAttempts = 0;
+  private runningSince: number | null = null;
   private command: StartCommand | null = null;
   private pendingRestart: StartCommand | null = null;
   private startedAt = "";
@@ -87,15 +89,20 @@ export class SessionCore {
 
   start(command: StartCommand, startedAt = new Date().toISOString()) {
     if (this.engine || this.retry) throw new Error("Session already active; stop before changing the source or settings");
+    this.recoveryAttempts = 0;
+    this.startEngine(command, startedAt);
+  }
+  private startEngine(command: StartCommand, startedAt: string) {
+    if (this.engine || this.retry) throw new Error("Session already active; stop before changing the source or settings");
     const args = argumentsFor(command, this.sampleList(), this.samplePath);
     this.startedAt = startedAt;
     this.command = command;
     this.status = "starting";
     this.lastSession = null;
     this.emit({ type: "status", status: this.status });
-    let stderr = "", terminal = false, closed = false;
+    let stderr = "", startupError = "", terminal = false, closed = false;
     const fail = (message: string) => this.emit({ type: "error", message });
-    this.engine = this.launch(args, {
+    const handlers: EngineHandlers = {
       stderr: chunk => { stderr = (stderr + chunk).slice(-32768); },
       line: line => {
         if (closed) return;
@@ -113,8 +120,11 @@ export class SessionCore {
           }
           if (event.type === "session" && this.status !== "stopping") {
             this.status = "running";
+            if (command.source === "rtl" && this.runningSince === null) this.runningSince = Date.now();
             this.emit({ type: "status", status: this.status });
           }
+          if (event.type === "metrics" && this.runningSince !== null && Date.now() - this.runningSince >= 30000)
+            this.recoveryAttempts = 0;
           if (event.type === "complete") terminal = true;
           this.emit(event);
         } catch (error) {
@@ -122,13 +132,15 @@ export class SessionCore {
           this.stop();
         }
       },
-      error: error => fail(`Engine startup: ${error.message}`),
+      error: error => { startupError = `Engine startup: ${error.message}`; fail(startupError); },
       close: code => {
+        if (closed) return;
         closed = true;
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
+        this.runningSince = null;
         this.engine = null;
-        const message = stderr.trim();
+        const message = stderr.trim() || startupError;
         const restart = this.pendingRestart;
         this.pendingRestart = null;
         if (restart && terminal && (code === 0 || code === 2)) {
@@ -136,24 +148,39 @@ export class SessionCore {
           return;
         }
         if (this.status !== "stopping" && command.source === "rtl" &&
+            !message.includes("I/Q recording:") &&
             (message.includes("RTL-SDR I/Q acquisition queue full; sample continuity lost") ||
-             message.includes("Worker input queue is full; block was not accepted"))) {
+             message.includes("Worker input queue is full; block was not accepted") ||
+             message.includes("Sample discontinuity in RTL receive input") ||
+             message.includes("Selected RTL-SDR USB device is unavailable") ||
+             /LIBUSB_ERROR_(OVERFLOW|IO|PIPE|INTERRUPTED|TIMEOUT|NO_DEVICE)\b/.test(message))) {
           this.lastSession = null;
-          this.status = "retrying";
-          this.retry = setTimeout(() => {
-            this.retry = null;
-            this.start(command, startedAt);
-          }, 1000);
-          fail(`${message}\nRetrying RTL-SDR acquisition…`);
-          this.emit({ type: "status", status: this.status });
-          return;
-        }
-        if ((code !== 0 && code !== 2) || !terminal)
+          if (this.recoveryAttempts < 5) {
+            const delay = Math.min(8000, 2000 * 2 ** this.recoveryAttempts++);
+            this.status = "retrying";
+            this.retry = setTimeout(() => {
+              this.retry = null;
+              this.startEngine(command, startedAt);
+            }, delay);
+            fail(`${message}\nRetrying RTL-SDR acquisition (${this.recoveryAttempts}/5) in ${delay / 1000} s; I/Q continuity was interrupted.`);
+            this.emit({ type: "status", status: this.status });
+            return;
+          }
+          fail(`${message}\nRTL-SDR acquisition recovery failed after 5 attempts.`);
+        } else if ((code !== 0 && code !== 2) || (!terminal && this.status !== "stopping")) {
           fail(message || `Engine exited without a final result (code ${code})`);
+        }
         this.status = "idle";
         this.emit({ type: "status", status: this.status });
       },
-    });
+    };
+    try {
+      const engine = this.launch(args, handlers);
+      if (!closed) this.engine = engine;
+    } catch (error) {
+      handlers.error(error instanceof Error ? error : new Error(String(error)));
+      handlers.close(1);
+    }
   }
   stop() {
     this.pendingRestart = null;
@@ -191,6 +218,7 @@ export class SessionCore {
     this.emit({ type: "playbackSpeed", speed });
   }
   private requestStop() {
+    this.runningSince = null;
     if (this.retry) {
       clearTimeout(this.retry);
       this.retry = null;

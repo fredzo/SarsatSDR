@@ -41,6 +41,7 @@ public:
     bool push(std::span<const std::uint8_t> iq);
     std::uint64_t samples();
     void stop();
+    void pause_session();
     void finish_session();
 private:
     void stop_locked();

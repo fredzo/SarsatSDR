@@ -44,6 +44,12 @@ export function createTransport(handlers: TransportHandlers): Transport {
   let preparingStart = 0;
   let pendingStart = false;
   let recordingLimitReached = false;
+  let sessionCleanup = Promise.resolve();
+  const finishSession = () => {
+    sessionCleanup = sessionCleanup.then(() => SarsatNative.finishSession()).catch((error: Error) => {
+      handlers.event({ type: "error", message: `Could not finalize acquisition: ${error.message}` });
+    });
+  };
   const subscriptions = [
     SarsatNative.addListener("onLine", ({ stream, line }) => {
       if (stream === 1) current?.line(line); else current?.stderr(line + "\n");
@@ -58,10 +64,15 @@ export function createTransport(handlers: TransportHandlers): Transport {
   ];
   const core = new SessionCore((args, engine) => {
     current = engine;
-    SarsatNative.start(args).catch((error: Error) => { current = null; engine.error(error); engine.close(1); });
-    return { stop: () => SarsatNative.stop(), kill: () => SarsatNative.stop(),
+    let stopped = false;
+    sessionCleanup.then(() => {
+      if (stopped) { if (current === engine) current = null; engine.close(0); }
+      else return SarsatNative.start(args);
+    }).catch((error: Error) => { if (current === engine) current = null; engine.error(error); engine.close(1); });
+    return { stop: () => { stopped = true; SarsatNative.stop(); }, kill: () => SarsatNative.stop(),
       setPlaybackSpeed: speed => SarsatNative.setPlaybackSpeed(speed) };
   }, samples, sample => picked.get(sample) ?? `${SarsatNative.samplesDirectory()}/${sample}`, event => {
+    if (event.type === "status" && event.status === "idle") finishSession();
     if (event.type !== "recordingLimit") return handlers.event(event);
     recordingLimitReached = true;
     SarsatNative.stopRecording().catch((error: Error) => {
@@ -138,7 +149,11 @@ export function createTransport(handlers: TransportHandlers): Transport {
         } else core.start(start);
       } catch (error) { handlers.event({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
     },
-    close() { preparingStart++; pendingStart = false; subscriptions.forEach(subscription => subscription.remove()); core.stop(); },
+    close() {
+      preparingStart++; pendingStart = false;
+      core.stop(); finishSession();
+      subscriptions.forEach(subscription => subscription.remove());
+    },
     async pickFile() {
       const result = await DocumentPicker.getDocumentAsync({ type: ["audio/wav", "audio/x-wav", "audio/*"], copyToCacheDirectory: false });
       if (result.canceled || !result.assets[0]) return null;

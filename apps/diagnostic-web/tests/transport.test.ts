@@ -473,14 +473,14 @@ test("RTL capture and worker overflows preserve the error and restart with the s
   assert.equal(core.status, "retrying");
   assert.ok(events.some(event => event.type === "error" && event.message.startsWith(overflow)));
   assert.equal(launches.length, 1);
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(2000);
   assert.equal(launches.length, 2);
   announce();
   assert.deepEqual(launches[1].args, launches[0].args);
   fail(workerOverflow);
   assert.equal(core.status, "retrying");
   assert.ok(events.some(event => event.type === "error" && event.message.startsWith(workerOverflow)));
-  t.mock.timers.tick(1000);
+  t.mock.timers.tick(4000);
   assert.equal(launches.length, 3);
   announce();
   assert.deepEqual(launches[2].args, launches[0].args);
@@ -491,13 +491,116 @@ test("RTL capture and worker overflows preserve the error and restart with the s
   assert.equal(launches.length, 3);
 
   core.start(command);
-  fail("cospas-cli: Reading RTL-SDR I/Q: LIBUSB_ERROR_NO_DEVICE");
+  fail("cospas-cli: Opening RTL-SDR: LIBUSB_ERROR_ACCESS");
   assert.equal(core.status, "idle");
   core.start({ ...command, source: "sample", sample: "sgb.wav" });
   fail(workerOverflow);
   assert.equal(core.status, "idle");
   t.mock.timers.tick(1000);
   assert.equal(launches.length, 5);
+});
+
+test("RTL USB recovery uses five delayed attempts even when each restart briefly runs", async t => {
+  const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
+    gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const launches: { args: string[]; engine: EngineHandlers }[] = [];
+  const events: ServerEvent[] = [];
+  const core = new SessionCore((args, engine) => {
+    launches.push({ args, engine });
+    return { stop() {}, kill() {} };
+  }, () => [], sample => sample, event => events.push(event));
+  const session = JSON.stringify({ type: "session", source: "rtl", centerHz: command.centerHz,
+    sampleRateHz: 921600, durationSeconds: null });
+  const overflow = "cospas-cli: Reading RTL-SDR I/Q: LIBUSB_ERROR_OVERFLOW (code -8, partial bytes 0)";
+  core.start(command);
+  launches[0].engine.line(session);
+  for (const [attempt, delay] of [2000, 4000, 8000, 8000, 8000].entries()) {
+    const old = launches.at(-1)!.engine;
+    if (attempt % 2) old.error(new Error("Selected RTL-SDR USB device is unavailable"));
+    else old.stderr(overflow);
+    old.close(1);
+    assert.equal(core.status, "retrying");
+    assert.ok(events.some(event => event.type === "error" && event.message.includes(`(${attempt + 1}/5)`)));
+    t.mock.timers.tick(delay - 1);
+    assert.equal(launches.length, attempt + 1);
+    t.mock.timers.tick(1);
+    assert.equal(launches.length, attempt + 2);
+    assert.deepEqual(launches.at(-1)!.args, launches[0].args);
+    launches.at(-1)!.engine.line(session);
+    old.close(1);
+    assert.equal(core.status, "running", "A duplicate old exit must not close the replacement");
+  }
+  launches.at(-1)!.engine.stderr(overflow);
+  launches.at(-1)!.engine.close(1);
+  assert.equal(core.status, "idle");
+  assert.ok(events.some(event => event.type === "error" && event.message.includes("failed after 5 attempts")));
+  t.mock.timers.tick(60000);
+  assert.equal(launches.length, 6);
+});
+
+test("RTL recovery budget resets after thirty seconds of healthy metrics, and Stop cancels it", async t => {
+  const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
+    gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const engines: EngineHandlers[] = [];
+  const core = new SessionCore((_args, engine) => {
+    engines.push(engine);
+    return { stop() {}, kill() {} };
+  }, () => [], sample => sample, () => {});
+  const session = JSON.stringify({ type: "session", source: "rtl", centerHz: command.centerHz,
+    sampleRateHz: 921600, durationSeconds: null });
+  const diagnostics = { fgbMaxPeakDb: 0, fgbCandidates: 0, fgbMaxSyncVotes: 0,
+    sgbMaxDetectionLevel: 0, sgbCandidates: 0, sgbQualityRejections: 0, sgbBchRejections: 0 };
+  const metrics = JSON.stringify({ type: "metrics", samples: 921600, diagnostics });
+  const fail = () => {
+    engines.at(-1)!.stderr("cospas-cli: Reading RTL-SDR I/Q: LIBUSB_ERROR_IO");
+    engines.at(-1)!.close(1);
+  };
+  core.start(command); engines[0].line(session); fail();
+  t.mock.timers.tick(2000); engines.at(-1)!.line(session);
+  t.mock.timers.tick(29999); engines.at(-1)!.line(metrics); fail();
+  t.mock.timers.tick(3999);
+  assert.equal(engines.length, 2, "A short successful restart must not reset the budget");
+  t.mock.timers.tick(1); engines.at(-1)!.line(session);
+  t.mock.timers.tick(30000); engines.at(-1)!.line(metrics); fail();
+  t.mock.timers.tick(1999);
+  assert.equal(engines.length, 3);
+  t.mock.timers.tick(1);
+  assert.equal(engines.length, 4, "Healthy acquisition must restore the first retry delay");
+  engines.at(-1)!.line(session); fail(); core.stop();
+  t.mock.timers.tick(60000);
+  assert.equal(core.status, "idle");
+  assert.equal(engines.length, 4);
+});
+
+test("RTL recovery handles startup failures without retrying permission or WAV errors", async t => {
+  const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
+    gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let engine!: EngineHandlers;
+  let launches = 0;
+  const events: ServerEvent[] = [];
+  const core = new SessionCore((_args, handlers) => {
+    ++launches;
+    if (launches === 1) throw new Error("Initializing libusb: LIBUSB_ERROR_IO");
+    engine = handlers;
+    return { stop() {}, kill() {} };
+  }, () => ["sgb.wav"], sample => sample, event => events.push(event));
+  core.start(command);
+  assert.equal(core.status, "retrying");
+  t.mock.timers.tick(2000);
+  core.stop(); engine.close(0);
+  assert.equal(core.status, "idle");
+  assert.ok(!events.some(event => event.type === "error" && event.message.includes("without a final result")));
+  core.start(command);
+  engine.error(new Error("USB permission denied")); engine.close(1);
+  assert.equal(core.status, "idle");
+  core.start({ ...command, source: "sample", sample: "sgb.wav" });
+  engine.stderr("LIBUSB_ERROR_OVERFLOW"); engine.close(1);
+  assert.equal(core.status, "idle");
+  t.mock.timers.tick(60000);
+  assert.equal(launches, 4);
 });
 
 test("UI command validation preserves native defaults and constrains sample access", async () => {

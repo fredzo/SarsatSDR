@@ -41,7 +41,7 @@ libusb_device* devices[]{&device, nullptr};
 struct Pending { libusb_transfer* transfer; int sequence; bool cancelled{}; };
 std::vector<Pending> pending;
 int submissions{}, allocations{}, frees{}, cancellations{}, fail_submission{};
-bool wait_only{}, disconnected{}, partial_timeout{};
+bool wait_only{}, disconnected{}, partial_timeout{}, overflowed{};
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -116,6 +116,7 @@ int LIBUSB_CALL libusb_handle_events_timeout(libusb_context*, timeval* timeout) 
         auto* transfer = entry->transfer;
         transfer->status = entry->cancelled ? LIBUSB_TRANSFER_CANCELLED :
             disconnected ? LIBUSB_TRANSFER_NO_DEVICE :
+            overflowed ? LIBUSB_TRANSFER_OVERFLOW :
             partial_timeout ? LIBUSB_TRANSFER_TIMED_OUT : LIBUSB_TRANSFER_COMPLETED;
         transfer->actual_length = transfer->status == LIBUSB_TRANSFER_COMPLETED ? transfer->length :
             transfer->status == LIBUSB_TRANSFER_TIMED_OUT ? 512 : 0;
@@ -172,6 +173,13 @@ int main() {
                         return value == static_cast<unsigned char>(submissions - 15);
                     }), "Partial USB timeout payload must retain bytes and timeout status");
             partial_timeout = false;
+        }
+        {
+            cospas::RtlUsbDevice radio(selected);
+            overflowed = true;
+            require(radio.read_iq(bytes, count, 10) == LIBUSB_ERROR_OVERFLOW && count == 0,
+                    "USB overflow must remain an explicit continuity error, not a successful partial read");
+            overflowed = false;
         }
         {
             cospas::RtlUsbDevice radio(selected);

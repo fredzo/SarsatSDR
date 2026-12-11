@@ -14,7 +14,19 @@ from the command line without a graphical interface.
 - Asynchronous libusb acquisition, a DSP worker, and bounded queues; disconnects,
   overflows, and discontinuities are reported explicitly. If the DSP queue is
   full, the block is retained and resubmitted. On a fatal overflow,
-  the interface keeps the error visible and restarts RTL-SDR acquisition.
+  the interface keeps the error visible and restarts RTL-SDR acquisition. Transient
+  USB I/O, overflow, disconnect, pipe, timeout and interruption errors share a bounded
+  recovery policy: five retries after 2, 4, 8, 8 and 8 seconds. Thirty seconds of
+  healthy acquisition metrics restore the retry budget; STOP cancels pending retries.
+  Permission, protocol, storage and WAV errors do not enter this recovery loop.
+  Android keeps the recorder and foreground service alive across automatic retries.
+  After USB re-enumeration, a relocated receiver must be the unique matching model
+  and have the same previously authorized serial number; unidentified or ambiguous
+  devices are not substituted.
+  JNI pauses the recorder on engine exit; restarting the same rate/center appends
+  to the existing WAV with its sample counter and mixer phase preserved. Final STOP,
+  exhaustion, shutdown, or a different input/center publishes the recorded prefix.
+  Missing I/Q during interruption is not synthesized; recorded time excludes the gap.
 - FGB/SGB decoding, raw and corrected words, beacon identification and position,
   frequency, timestamps, acquisition diagnostics, and phase/I/Q traces.
   Independent FGB Normal / Self Test selection in the native engine

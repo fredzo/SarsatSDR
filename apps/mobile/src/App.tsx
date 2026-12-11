@@ -903,6 +903,7 @@ export default function App() {
   const [recordingFile, setRecordingFile] = useState<string | null>(null);
   const [lastRecording, setLastRecording] = useState("");
   const [recordingPending, setRecordingPending] = useState(false);
+  const [recordingSamples, setRecordingSamples] = useState(0);
   const { preferences: reception, current: receptionRef, ready: receptionReady, change: changeReception,
     replace: replaceReception } = useReceptionPreferences(setError);
   const { preferences: saved, current: savedRef, ready: savedReady, change: changeSaved,
@@ -1051,7 +1052,7 @@ export default function App() {
         }
         else if (message.type === "recording") {
           setRecordingFile(message.file);
-          if (message.file) setMetrics(previous => previous ? { ...previous, recordingSamples: 0 } : previous);
+          if (message.file) setRecordingSamples(0);
           if (message.saved) setLastRecording(message.saved);
         }
         else if (message.type === "playbackSpeed") updatePlayerSpeed(message.speed);
@@ -1089,6 +1090,7 @@ export default function App() {
           setCapacityClipped(capacityIndicators.current.update(message.fgbCapacityRejections, message.sgbCapacityExceedances));
         }
         else if (message.type === "metrics") {
+          if (message.recordingSamples !== undefined) setRecordingSamples(message.recordingSamples);
           const candidates = message.diagnostics.sgbCandidates;
           setSgbDetections(Math.max(0, candidates - previousSgbCandidates.current));
           previousSgbCandidates.current = candidates;
@@ -1251,7 +1253,7 @@ export default function App() {
     if (session?.source === "sample" && progress && !pendingSeek.current)
       setPlayerPosition(progress.elapsedSeconds);
   }, [session, metrics, status]);
-  const playerSeconds = session?.source === "rtl" && busy ? (metrics?.recordingSamples ?? 0) / session.sampleRateHz : playerPosition;
+  const playerSeconds = session?.source === "rtl" && busy ? recordingSamples / session.sampleRateHz : playerPosition;
   const playbackActive = busy && session?.source === "sample";
   const prerollRemaining = playbackActive ? progress?.remainingMs ?? 0 : null;
   const d = metrics?.diagnostics;
@@ -1449,7 +1451,7 @@ export default function App() {
           <PlayerTimestamp seconds={playerSeekPreview ?? playerSeconds}
             recording={!!recordingFile} prerollMs={playerSeekPreview === null ? prerollRemaining ?? 0 : 0} />
           {rtlAcquisition ? <Text style={[s.p, recordingFile && { color: "#ff8484" }]}>
-            {recordingFile ? `RECORDING\n${recordingFile}\nSTOP saves the WAV without stopping reception.`
+            {recordingFile ? `${status === "retrying" || status === "starting" ? "RECORDING · waiting for acquisition recovery" : "RECORDING"}\n${recordingFile}\nSTOP saves the WAV without stopping reception.`
               : lastRecording ? `Saved: ${lastRecording}` : "Stereo I/Q WAV · PCM 16-bit\nDownload/SarsatSDR"}
             {!transport?.startRecording && "\nRecording requires the Android application."}
             </Text>

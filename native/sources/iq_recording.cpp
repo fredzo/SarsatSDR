@@ -54,13 +54,15 @@ IqRecorder::~IqRecorder() {
 
 void IqRecorder::configure(std::uint32_t rate, double mixer_hz, std::uint32_t center_hz) {
     std::lock_guard lock(mutex_);
-    if (file_) throw std::runtime_error("An I/Q recording is already active");
     if (rate < 76800 || rate > 10000000 || !std::isfinite(mixer_hz) || std::abs(mixer_hz) >= rate / 2.0 ||
         center_hz < 100000000 || center_hz > 999000000)
         throw std::invalid_argument("Invalid I/Q recording configuration");
+    if (file_ && (rate != rate_ || center_hz != center_hz_))
+        throw std::runtime_error("Cannot resume an I/Q recording with a different sample rate or center frequency");
+    if (file_ && !failure_.empty()) throw std::runtime_error(failure_);
     rate_ = rate;
     center_hz_ = center_hz;
-    samples_ = 0;
+    if (!file_) samples_ = 0;
     // The receiver's DSP mixer uses a negative frequency to shift the tuner offset up.
     step_ = std::polar(1.0, -2 * std::numbers::pi * mixer_hz / rate);
     failure_.clear();
@@ -170,6 +172,15 @@ void IqRecorder::finish_session() {
     std::lock_guard lock(mutex_);
     available_ = false;
     stop_locked();
+}
+
+void IqRecorder::pause_session() {
+    std::lock_guard lock(mutex_);
+    available_ = false;
+    if (file_ && std::fflush(file_)) {
+        failure_ = "Could not flush paused I/Q WAV output";
+        throw std::runtime_error(failure_);
+    }
 }
 
 IqRecorder& iq_recorder() {
