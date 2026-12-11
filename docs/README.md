@@ -465,8 +465,12 @@ The timestamp previews the cursor position while dragging; playback continues
 until release. Resuming away from zero or seeking skips noise preroll.
 Starting again from zero uses the configured preroll.
 Speed changes do not restart the decoder or skip I/Q samples. Frame timestamps
-remain source-relative. Decoder, FFT, and waterfall stay active; in faster modes,
-display updates are limited to ten per wall-clock second and FM audio is muted.
+remain source-relative. Decoder, FFT, and waterfall stay active. FFT and waterfall
+retain ten lines per second of capture at every playback speed: the waterfall
+scrolls faster without reducing its line density or source-time span. At ×2,
+×4, and ×6, FFT updates reach 20, 40, and 60 Hz respectively when processing
+capacity permits. Acquisition indicators and metrics remain limited to ten
+updates per wall-clock second; FM audio is muted in faster modes.
 MAX removes real-time pacing; actual speed depends on the device's processing capacity.
 
 Supported files contain **stereo I/Q**, not ordinary microphone audio:

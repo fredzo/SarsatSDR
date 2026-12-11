@@ -19,7 +19,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
+import type { SpectrumEvent, AcquisitionChannel, PlaybackSpeed } from "@sarsat/shared/protocol";
 import { candidateColor, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
   persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
@@ -39,8 +39,9 @@ function shader(gl: WebGL2RenderingContext, type: number, source: string) {
   return result;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fgbClipped, sgbClipped, onFgbClipReset, onSgbClipReset, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
+export function Spectrum({ line, pendingLines, playbackSpeed, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fgbClipped, sgbClipped, onFgbClipReset, onSgbClipReset, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
+  pendingLines: SpectrumEvent[]; playbackSpeed: PlaybackSpeed;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
   fgbClipped: boolean; sgbClipped: boolean; onFgbClipReset: () => void; onSgbClipReset: () => void;
@@ -57,8 +58,8 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   const latest = useRef<SpectrumEvent | null>(null);
   const markerLevels = useRef(new Map<number, { frequency: number; raw: number; level: number }>());
   const renderer = useRef<{ push: (values: Float32Array, timeSeconds: number) => void; draw: () => void } | null>(null);
-  const options = useRef({ floor, range, speed, calibrationDb, automatic, fftTop });
-  options.current = { floor, range, speed, calibrationDb, automatic, fftTop };
+  const options = useRef({ floor, range, speed, calibrationDb, automatic, fftTop, playbackSpeed });
+  options.current = { floor, range, speed, calibrationDb, automatic, fftTop, playbackSpeed };
   const autoRange = useRef(new FftAutoRange());
   const [error, setError] = useState("");
   const [noiseFloor, setNoiseFloor] = useState<number | null>(null);
@@ -138,12 +139,14 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
         gl.uniform1i(historyUniform, 0);
         gl.uniform1f(headUniform, history.head);
         gl.uniform1f(rowsUniform, waterfallVisibleRows(options.current.speed));
-        gl.uniform1f(progressUniform, Math.min(1, (performance.now() - arrivedAt) / waterfallLineMs));
+        const lineMs = options.current.playbackSpeed === 0 ? 0 : waterfallLineMs / options.current.playbackSpeed;
+        gl.uniform1f(progressUniform, lineMs === 0 ? 1 : Math.min(1, (performance.now() - arrivedAt) / lineMs));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       };
       const animate = () => {
         draw();
-        animation = performance.now() - arrivedAt < waterfallLineMs ? requestAnimationFrame(animate) : 0;
+        const lineMs = options.current.playbackSpeed === 0 ? 0 : waterfallLineMs / options.current.playbackSpeed;
+        animation = performance.now() - arrivedAt < lineMs ? requestAnimationFrame(animate) : 0;
       };
       renderer.current = { draw, push(values, timeSeconds) {
         const row = history.push(values, timeSeconds);
@@ -167,7 +170,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     };
   }, [epoch]);
 
-  useEffect(() => { renderer.current?.draw(); }, [floor, range, speed, calibrationDb, automatic, fftTop]);
+  useEffect(() => { renderer.current?.draw(); }, [floor, range, speed, calibrationDb, automatic, fftTop, playbackSpeed]);
   useEffect(() => { autoRange.current.reset(); }, [epoch, fftAutomatic, fftTop, calibrationDb]);
   useEffect(() => {
     const canvas = fft.current;
@@ -238,14 +241,18 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
         ctx.fillText("Waiting for an I/Q stream", 55, 30);
       }
     };
-    if (line && line !== latest.current) {
-      const elapsed = latest.current ? line.timeSeconds - latest.current.timeSeconds : 0;
-      latest.current = line;
-      averagedTrace.current = averageSpectrum(line, averagedTrace.current, average);
-      previous.current = persistSpectrum(averagedTrace.current, previous.current, elapsed, averageSpectrum(line, [], 1));
-      renderer.current?.push(new Float32Array(averagedTrace.current), line.timeSeconds);
-      if (fftAutomatic) {
-        const top = autoRange.current.update(previous.current, fftTop, line.timeSeconds, calibrationDb);
+    if (line) {
+      const lines = pendingLines.splice(0);
+      if (!lines.length && !latest.current) lines.push(line);
+      for (const next of lines) {
+        const elapsed = latest.current ? next.timeSeconds - latest.current.timeSeconds : 0;
+        latest.current = next;
+        averagedTrace.current = averageSpectrum(next, averagedTrace.current, average);
+        previous.current = persistSpectrum(averagedTrace.current, previous.current, elapsed, averageSpectrum(next, [], 1));
+        renderer.current?.push(new Float32Array(averagedTrace.current), next.timeSeconds);
+      }
+      if (lines.length && fftAutomatic) {
+        const top = autoRange.current.update(previous.current, fftTop, lines[lines.length - 1].timeSeconds, calibrationDb);
         if (top !== fftTop) onFftTopChange(top);
       }
     }
@@ -263,7 +270,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     draw();
     const observer = new ResizeObserver(draw); observer.observe(canvas);
     return () => observer.disconnect();
-  }, [line, channels, centerHz, average, calibrationDb, epoch, compact, fftTop, fftAutomatic, onFftTopChange]);
+  }, [line, pendingLines, channels, centerHz, average, calibrationDb, epoch, compact, fftTop, fftAutomatic, onFftTopChange]);
 
   const mono = "Consolas,monospace";
   return <section style={{ margin: compact ? 0 : "0 18px", flex: compact ? 1 : undefined, minHeight: 0, display: "flex", flexDirection: "column", background: colors.panel, border: `1px solid ${colors.border}`, borderRadius: 3, overflow: "hidden" }}

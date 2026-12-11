@@ -22,7 +22,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View, StyleSheet, type LayoutChangeEvent } from "react-native";
 import { AlphaType, Canvas, Circle, ColorType, DashPathEffect, Fill, FilterMode, ImageShader, LinearGradient, MipmapMode,
   Path, Shader, Skia, Text as SkiaText, matchFont, vec, type SkImage } from "@shopify/react-native-skia";
-import type { SpectrumEvent, AcquisitionChannel } from "@sarsat/shared/protocol";
+import type { SpectrumEvent, AcquisitionChannel, PlaybackSpeed } from "@sarsat/shared/protocol";
 import { candidateColor, averageSpectrum, WaterfallBuffer, waterfallBins as BINS, waterfallRows as ROWS,
   persistSpectrum, FftAutoRange, fftGridLines, fftMinDb, fftLabels, fftOrdinate, spectrumColors as colors,
   waterfallLineMs, waterfallVisibleRows } from "@sarsat/shared/spectrum-display";
@@ -44,21 +44,24 @@ const waterfallShader = Skia.RuntimeEffect.Make(`
 
 type WaterfallFrame = { image: SkImage; head: number; arrivedAt: number };
 
-function Waterfall({ frame, width, speed, height }: { frame: WaterfallFrame | null; width: number; speed: number; height: number }) {
+function Waterfall({ frame, width, speed, height, playbackSpeed }: {
+  frame: WaterfallFrame | null; width: number; speed: number; height: number; playbackSpeed: PlaybackSpeed;
+}) {
   const [now, setNow] = useState(() => performance.now());
   const arrivedAt = frame?.arrivedAt ?? -Infinity;
+  const lineMs = playbackSpeed === 0 ? 0 : waterfallLineMs / playbackSpeed;
   useEffect(() => {
     let animation = 0;
     const animate = (time: number) => {
       setNow(time);
-      if (time - arrivedAt < waterfallLineMs) animation = requestAnimationFrame(animate);
+      if (time - arrivedAt < lineMs) animation = requestAnimationFrame(animate);
     };
     if (Number.isFinite(arrivedAt)) animation = requestAnimationFrame(animate);
     return () => { cancelAnimationFrame(animation); };
-  }, [arrivedAt]);
+  }, [arrivedAt, lineMs]);
 
   // Texture, ring head and fractional row must reach Skia in the same commit.
-  const progress = Math.max(0, Math.min(1, (now - arrivedAt) / waterfallLineMs));
+  const progress = lineMs === 0 ? 1 : Math.max(0, Math.min(1, (now - arrivedAt) / lineMs));
   return <Canvas style={{ width, height }}>
     {frame && waterfallShader && <Fill><Shader source={waterfallShader} uniforms={{
       head: frame.head, width: Math.max(1, width), rowHeight: height / waterfallVisibleRows(speed), progress,
@@ -67,8 +70,9 @@ function Waterfall({ frame, width, speed, height }: { frame: WaterfallFrame | nu
   </Canvas>;
 }
 
-export function Spectrum({ line, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fgbClipped, sgbClipped, onFgbClipReset, onSgbClipReset, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
+export function Spectrum({ line, pendingLines, playbackSpeed, channels, centerHz, epoch, floor, range, average, speed, automatic, calibrationDb, relative, sgbDetections, fgbDetections, fgbMaxCandidates, fgbClipped, sgbClipped, onFgbClipReset, onSgbClipReset, fftTop, fftAutomatic, onFftTopChange, compact = false }: {
   line: SpectrumEvent | null; epoch: number; floor: number; range: number; average: number;
+  pendingLines: SpectrumEvent[]; playbackSpeed: PlaybackSpeed;
   channels: AcquisitionChannel[]; centerHz: number; speed: number; automatic: boolean; calibrationDb: number; relative: boolean;
   sgbDetections: number; fgbDetections: number; fgbMaxCandidates: number;
   fgbClipped: boolean; sgbClipped: boolean; onFgbClipReset: () => void; onSgbClipReset: () => void;
@@ -129,22 +133,28 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
   useEffect(() => { autoRange.current.reset(); }, [epoch, fftAutomatic, fftTop, calibrationDb]);
 
   useEffect(() => {
-    if (!line || line === latest.current) return;
-    const elapsed = latest.current ? line.timeSeconds - latest.current.timeSeconds : 0;
-    latest.current = line;
-    const averaged = averageSpectrum(line, averagedTrace.current, average);
-    averagedTrace.current = averaged;
-    history.current?.push(averaged, line.timeSeconds);
+    if (!line) return;
+    const lines = pendingLines.splice(0);
+    if (!lines.length && !latest.current) lines.push(line);
+    if (!lines.length) return;
+    let updatedTrace = trace;
+    for (const next of lines) {
+      const elapsed = latest.current ? next.timeSeconds - latest.current.timeSeconds : 0;
+      latest.current = next;
+      const averaged = averageSpectrum(next, averagedTrace.current, average);
+      averagedTrace.current = averaged;
+      history.current?.push(averaged, next.timeSeconds);
+      updatedTrace = persistSpectrum(averaged, updatedTrace, elapsed, averageSpectrum(next, [], 1));
+    }
     setNoiseFloor(history.current?.noiseFloorDb ?? null);
     arrivedAt.current = performance.now();
-    const updatedTrace = persistSpectrum(averaged, trace, elapsed, averageSpectrum(line, [], 1));
     setTrace(updatedTrace);
     if (fftAutomatic) {
-      const top = autoRange.current.update(updatedTrace, fftTop, line.timeSeconds, calibrationDb);
+      const top = autoRange.current.update(updatedTrace, fftTop, lines[lines.length - 1].timeSeconds, calibrationDb);
       if (top !== fftTop) onFftTopChange(top);
     }
     upload();
-  }, [line, trace, average, fftAutomatic, fftTop, calibrationDb, onFftTopChange]);
+  }, [line, pendingLines, trace, average, fftAutomatic, fftTop, calibrationDb, onFftTopChange]);
 
   // Hold the acquisition ordinate even if RTL AGC changes during the trial.
   if (line) {
@@ -234,7 +244,7 @@ export function Spectrum({ line, channels, centerHz, epoch, floor, range, averag
     } : undefined}>
       <View style={styles.timeAxis}><Text style={styles.axisText}>0 s</Text>
         <Text style={styles.axisText}>−{Number((7 / speed).toFixed(2))}s</Text></View>
-      <Waterfall frame={frame} width={Math.max(0, plot)} speed={speed} height={waterfallHeight} />
+      <Waterfall frame={frame} width={Math.max(0, plot)} speed={speed} height={waterfallHeight} playbackSpeed={playbackSpeed} />
     </View>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {!compact && <><View style={styles.foot}>{[0, .5, 1].map(f => `${frequencyLabel(f)} MHz`).map(text =>

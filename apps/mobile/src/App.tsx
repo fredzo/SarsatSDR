@@ -33,7 +33,7 @@ import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileS
 import { startSchema, playbackConfiguration, type Frame, type Info, type Settings, type SpectrumEvent,
   type Diagnostics, type AcquisitionChannel, type PlaybackSpeed, type ServerEvent } from "@sarsat/shared/protocol";
 import { beaconLocator, beaconPosition, geoUrl, googleMapsUrl, wazeUrl } from "@sarsat/shared/beacon-position";
-import { DecoderCapacityIndicators, fftMaxDb } from "@sarsat/shared/spectrum-display";
+import { DecoderCapacityIndicators, fftMaxDb, waterfallRows } from "@sarsat/shared/spectrum-display";
 import { Spectrum } from "./Spectrum";
 import { BeaconMap } from "./BeaconMap";
 import { createTransport } from "./transport";
@@ -958,6 +958,7 @@ export default function App() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [selected, setSelected] = useState<number | null>(null);
   const [line, setLine] = useState<SpectrumEvent | null>(null);
+  const spectrumLines = useRef<SpectrumEvent[]>([]);
   const [fftTop, setFftTop] = useState(fftMaxDb);
   const [channels, setChannels] = useState<AcquisitionChannel[]>([]);
   const [sgbDetections, setSgbDetections] = useState(0);
@@ -1071,13 +1072,18 @@ export default function App() {
           }
           setSgbDetections(0);
           setFgbDetections(0);
+          spectrumLines.current.length = 0;
           setSession(message); setLine(null); setChannels([]); setMetrics(null); setEpoch(value => value + 1);
         } else if (message.type === "fmAudio") {
           const prefs = receptionRef.current;
           if (prefs.fgbFm && prefs.fgbFmVolume > 0 &&
               (frameSource.label === "RTL-SDR" || playerSpeedRef.current === 1))
             fm.write(message.pcm, prefs.fgbFmVolume);
-        } else if (message.type === "spectrum") setLine(message);
+        } else if (message.type === "spectrum") {
+          spectrumLines.current.push(message);
+          if (spectrumLines.current.length > waterfallRows) spectrumLines.current.shift();
+          setLine(message);
+        }
         else if (message.type === "acquisition") {
           setChannels(message.channels);
           setCapacityClipped(capacityIndicators.current.update(message.fgbCapacityRejections, message.sgbCapacityExceedances));
@@ -1258,7 +1264,9 @@ export default function App() {
     setCapacityClipped(capacityIndicators.current.clear(generation));
     playSound("filtered", receptionRef.current.volume);
   };
-  const spectrum = (compact = false) => <Spectrum line={line} channels={channels} centerHz={session?.centerHz ?? center * 1e6}
+  const spectrum = (compact = false) => <Spectrum line={line} pendingLines={spectrumLines.current}
+    playbackSpeed={session?.source === "sample" ? playerSpeed : 1}
+    channels={channels} centerHz={session?.centerHz ?? center * 1e6}
     fftTop={fftTop} fftAutomatic={fftAutomatic} onFftTopChange={setFftTop}
     fgbClipped={capacityClipped.fgb} sgbClipped={capacityClipped.sgb}
     onFgbClipReset={() => resetCapacityIndicator("fgb")}

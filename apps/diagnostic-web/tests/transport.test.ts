@@ -177,7 +177,7 @@ test("Live WAV speed changes do not restart the engine and survive seeks and res
   assert.ok(events.every(event => event.type !== "error"));
 });
 
-test("Accelerated WAV playback preserves every decoded sample and frame while limiting display traffic", async () => {
+test("Accelerated WAV playback preserves every FFT line, decoded sample and frame", async () => {
   const profiles = playbackProfilesSchema.parse(JSON.parse(await readFile(resolve(root, "samples", "playback-profiles.json"), "utf8")));
   const playback = playbackConfiguration(await defaults(), profiles["fgb.wav"]);
   const command = startSchema.parse({
@@ -185,6 +185,7 @@ test("Accelerated WAV playback preserves every decoded sample and frame while li
     centerHz: 406050000, gainIndex: 8, agc: false, ...playback, fgbFm: true
   });
   let baseline: Extract<ServerEvent, { type: "frame" }>[] = [];
+  let baselineSpectra: Extract<ServerEvent, { type: "spectrum" }>[] = [];
   for (const speed of [1, 2, 4, 6, 0] as const) {
     const args = argumentsFor({ ...command, playbackSpeed: speed }, ["fgb.wav"], root)
       .filter(arg => arg !== "--control-stdin");
@@ -193,16 +194,23 @@ test("Accelerated WAV playback preserves every decoded sample and frame while li
     const wallSeconds = (performance.now() - began) / 1000;
     const events = result.stdout.trim().split(/\r?\n/).map(line => nativeEventSchema.parse(JSON.parse(line)));
     const frames = events.filter(event => event.type === "frame");
+    const spectra = events.filter(event => event.type === "spectrum");
     const session = events.find(event => event.type === "session");
     const complete = events.find(event => event.type === "complete");
     assert.equal(session?.playbackSpeed, speed);
     assert.equal(complete?.result.dspSamples, Math.round((1.7175 + command.noisePrerollMs / 1000) * 1536000));
     assert.equal(frames.length, 1);
-    if (speed === 1) baseline = frames;
+    if (speed === 1) {
+      baseline = frames;
+      baselineSpectra = spectra;
+      assert.equal(spectra.length, 17);
+      spectra.forEach((spectrum, index) => assert.ok(Math.abs(spectrum.timeSeconds - (index + 1) / 10) < 1e-6));
+    }
     else {
       assert.deepEqual(frames, baseline, "Acceleration must not change raw/corrected bits, BCH checks or timestamps");
+      assert.deepEqual(spectra, baselineSpectra, "Acceleration must preserve FFT values and 100 ms source-time spacing");
       assert.equal(events.filter(event => event.type === "fmAudio").length, 0);
-      for (const type of ["spectrum", "metrics", "acquisition"]) {
+      for (const type of ["metrics", "acquisition"]) {
         const count = events.filter(event => event.type === type).length;
         assert.ok(count > 0 && count <= Math.ceil(wallSeconds * 10) + 2, `${type} exceeded its wall-clock display budget`);
       }

@@ -540,8 +540,13 @@ the configured preroll. During playback, repeated PLAY cycles through x2, x4, x6
 MAX, and x1 without restarting DSP; STOP preserves speed, while a second STOP or
 another capture resets it to x1. `--playback-speed` and live `speed N` control
 accept 1, 2, 4, 6, or 0 (MAX); Android uses an atomic JNI control. Every I/Q sample
-is decoded and source timestamps are unchanged. Faster modes mute FM and cap
-spectrum/acquisition/metrics emission to 10 Hz of wall time; frames remain lossless.
+is decoded and source timestamps are unchanged. Spectra retain their 100 ms source-time
+spacing at every speed; faster playback increases FFT refresh and waterfall scrolling
+without dropping rows or changing the visible source-time span. The UI drains queued
+spectra into the waterfall before uploading a rendered frame, retaining at most one
+ring's worth while the spectrum is hidden. Row interpolation follows playback speed.
+Faster modes mute FM and cap acquisition/metrics emission to 10 Hz of wall time;
+frames remain lossless.
 The header reserves space for a speed badge or a miniature animated red recording
 indicator, visible across tabs.
 DC preparation estimates the mean from at most the first

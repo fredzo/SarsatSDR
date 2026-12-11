@@ -783,7 +783,6 @@ int cospas_cli_run(int argc, char** argv) {
         cs_diagnostics diagnostics{};
         std::vector<cs_frame> frames;
         std::unique_ptr<cospas::cli::Spectrum> spectrum;
-        auto last_spectrum = std::chrono::steady_clock::time_point::min();
         const bool fine_audio_blocks = events && fgb_fm && settings.fgb && !block_samples;
         if (!block_samples && !events && original_samples > 32 * 1024 * 1024) block_samples = 65536;
         if (events) {
@@ -791,11 +790,6 @@ int cospas_cli_run(int argc, char** argv) {
             spectrum = std::make_unique<cospas::cli::Spectrum>(signal.sample_rate_hz, wav_center_hz,
                 [&](const auto& line, double time, float) {
                     time -= double(noise_preroll_ms) / 1000;
-                    const auto now = std::chrono::steady_clock::now();
-                    if (cospas::cli::playback_speed() != 1 &&
-                        last_spectrum != std::chrono::steady_clock::time_point::min() &&
-                        now - last_spectrum < std::chrono::milliseconds(100)) return;
-                    last_spectrum = now;
                     if (time > 0) emit_spectrum(line, time + source_offset, 0,
                         std::numeric_limits<float>::quiet_NaN(), wav_center_hz);
                 }, wav_center_hz);
