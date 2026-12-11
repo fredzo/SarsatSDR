@@ -315,6 +315,7 @@ class SarsatNativeModule : Module() {
     }
 
     Function("stop") { NativeEngine.stop() }
+    Function("setPlaybackSpeed") { speed: Int -> NativeEngine.setPlaybackSpeed(speed) }
     AsyncFunction("startRecording") { startRecording() }
     AsyncFunction("stopRecording") { finishRecording() }
     Function("writeFm") { pcm: String, volume: Double -> writeFm(pcm, volume) }

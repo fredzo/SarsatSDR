@@ -20,7 +20,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { argumentsFor, Session } from "../session.js";
 import { SessionCore, type EngineHandlers } from "@sarsat/shared/session-core";
-import { nativeEventSchema, settingsSchema, startSchema, playbackProfilesSchema, playbackConfiguration,
+import { nativeEventSchema, settingsSchema, speedSchema, startSchema, playbackProfilesSchema, playbackConfiguration,
   type Frame, type ServerEvent } from "@sarsat/shared/protocol";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -120,6 +121,130 @@ test("WAV offsets preserve source timestamps and validate boundaries", async () 
     assert.equal(result.frames[0].correctedHex, "FFFED08E320000002B802C8C053698EC7F97");
     assert.ok(Math.abs(result.frames[0].timeSeconds - .382) < .02);
   }
+});
+
+test("Live WAV speed changes do not restart the engine and survive seeks and resumed playback", async () => {
+  const command = startSchema.parse({
+    type: "start", source: "sample", sample: "fgb.wav",
+    centerHz: 406050000, gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 1000,
+    settings: await defaults()
+  });
+  const events: ServerEvent[] = [];
+  const launches: { args: string[]; engine: EngineHandlers }[] = [];
+  const speeds: number[] = [];
+  const core = new SessionCore((args, engine) => {
+    launches.push({ args, engine });
+    return { stop() { }, kill() { }, setPlaybackSpeed(speed) { speeds.push(speed); } };
+  }, () => ["fgb.wav"], sample => sample, event => events.push(event));
+  const session = JSON.stringify({
+    type: "session", source: "sample", sampleRateHz: 921600,
+    centerHz: 406050000, durationSeconds: 12
+  });
+  const complete = JSON.stringify({
+    type: "complete", result: {
+      frames: [],
+      diagnostics: {
+        fgbMaxPeakDb: 0, fgbCandidates: 0, fgbMaxSyncVotes: 0,
+        sgbMaxDetectionLevel: 0, sgbCandidates: 0, sgbQualityRejections: 0, sgbBchRejections: 0
+      }
+    }
+  });
+  assert.throws(() => core.setPlaybackSpeed(2), /active WAV/);
+  for (const speed of [-1, 3, 8, Infinity]) assert.equal(speedSchema.safeParse({ type: "playbackSpeed", speed }).success, false);
+  core.start(command);
+  launches[0].engine.line(session);
+  for (const speed of [2, 4, 6, 0, 1] as const) core.setPlaybackSpeed(speed);
+  assert.deepEqual(speeds, [2, 4, 6, 0, 1]);
+  assert.equal(launches.length, 1);
+  core.setPlaybackSpeed(4);
+  core.seek(5);
+  core.setPlaybackSpeed(6);
+  launches[0].engine.line(complete); launches[0].engine.close(2);
+  assert.equal(launches.length, 2);
+  const args = launches[1].args;
+  assert.equal(args[args.indexOf("--playback-speed") + 1], "6");
+  assert.equal(args[args.indexOf("--noise-preroll-ms") + 1], "0");
+  launches[1].engine.line(session);
+  core.stop();
+  launches[1].engine.line(complete); launches[1].engine.close(2);
+  core.start({ ...command, startSeconds: 5, playbackSpeed: 6 });
+  assert.equal(launches[2].args[launches[2].args.indexOf("--playback-speed") + 1], "6");
+  launches[2].engine.line(complete); launches[2].engine.close(2);
+  core.start({ ...command, source: "rtl" });
+  launches[3].engine.line(session.replace('"sample"', '"rtl"'));
+  assert.throws(() => core.setPlaybackSpeed(2), /active WAV/);
+  core.stop(); launches[3].engine.line(complete); launches[3].engine.close(2);
+  assert.ok(events.every(event => event.type !== "error"));
+});
+
+test("Accelerated WAV playback preserves every decoded sample and frame while limiting display traffic", async () => {
+  const profiles = playbackProfilesSchema.parse(JSON.parse(await readFile(resolve(root, "samples", "playback-profiles.json"), "utf8")));
+  const playback = playbackConfiguration(await defaults(), profiles["fgb.wav"]);
+  const command = startSchema.parse({
+    type: "start", source: "sample", sample: "fgb.wav",
+    centerHz: 406050000, gainIndex: 8, agc: false, ...playback, fgbFm: true
+  });
+  let baseline: Extract<ServerEvent, { type: "frame" }>[] = [];
+  for (const speed of [1, 2, 4, 6, 0] as const) {
+    const args = argumentsFor({ ...command, playbackSpeed: speed }, ["fgb.wav"], root)
+      .filter(arg => arg !== "--control-stdin");
+    const began = performance.now();
+    const result = await execute(executable, args, { maxBuffer: 16 * 1024 * 1024, timeout: 15000 });
+    const wallSeconds = (performance.now() - began) / 1000;
+    const events = result.stdout.trim().split(/\r?\n/).map(line => nativeEventSchema.parse(JSON.parse(line)));
+    const frames = events.filter(event => event.type === "frame");
+    const session = events.find(event => event.type === "session");
+    const complete = events.find(event => event.type === "complete");
+    assert.equal(session?.playbackSpeed, speed);
+    assert.equal(complete?.result.dspSamples, Math.round((1.7175 + command.noisePrerollMs / 1000) * 1536000));
+    assert.equal(frames.length, 1);
+    if (speed === 1) baseline = frames;
+    else {
+      assert.deepEqual(frames, baseline, "Acceleration must not change raw/corrected bits, BCH checks or timestamps");
+      assert.equal(events.filter(event => event.type === "fmAudio").length, 0);
+      for (const type of ["spectrum", "metrics", "acquisition"]) {
+        const count = events.filter(event => event.type === type).length;
+        assert.ok(count > 0 && count <= Math.ceil(wallSeconds * 10) + 2, `${type} exceeded its wall-clock display budget`);
+      }
+    }
+    if (speed !== 0) assert.ok(wallSeconds >= (1.7175 + command.noisePrerollMs / 1000) / speed - .08);
+    if (speed === 2) assert.ok(wallSeconds < (1.7175 + command.noisePrerollMs / 1000) * .8);
+  }
+  await assert.rejects(execute(executable, ["decode", "--input", resolve(root, "samples", "fgb.wav"),
+    "--playback-speed", "3", "--events"]), /Playback speed/);
+});
+
+test("Native control pipe applies multiple live speed commands without dropping frame data", async () => {
+  const profiles = playbackProfilesSchema.parse(JSON.parse(await readFile(resolve(root, "samples", "playback-profiles.json"), "utf8")));
+  const command = startSchema.parse({
+    type: "start", source: "sample", sample: "fgb.wav", centerHz: 406050000,
+    gainIndex: 8, agc: false, ...playbackConfiguration(await defaults(), profiles["fgb.wav"])
+  });
+  const began = performance.now();
+  const child = spawn(executable, argumentsFor(command, ["fgb.wav"], root), { stdio: "pipe", windowsHide: true });
+  const lines = createInterface({ input: child.stdout });
+  const events: ServerEvent[] = [];
+  let stderr = "";
+  let changed = false;
+  child.stderr.setEncoding("utf8").on("data", text => { stderr += text; });
+  lines.on("line", line => {
+    const event = nativeEventSchema.parse(JSON.parse(line));
+    events.push(event);
+    if (event.type === "metrics" && !changed) {
+      changed = true;
+      child.stdin.write("speed 2\nspeed 4\nspeed 6\nspeed 0\n");
+    }
+  });
+  const timer = setTimeout(() => child.kill(), 10000);
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
+    assert.equal(code, 0, stderr);
+    assert.ok(changed);
+    assert.ok((performance.now() - began) / 1000 < 2.5, "Live acceleration did not remove real-time waiting");
+    assert.equal(events.filter(event => event.type === "session").length, 1);
+    assert.equal(events.filter(event => event.type === "frame").length, 1);
+    assert.equal(events.find(event => event.type === "frame")?.frame.correctedHex, "FFFED08E320000002B802C8C053698EC7F97");
+  } finally { clearTimeout(timer); lines.close(); child.stdin.destroy(); }
 });
 
 test("Recording limit keeps reception running, and cancelling WAV preparation closes cleanly", async () => {

@@ -130,6 +130,14 @@ extern "C" JNIEXPORT void JNICALL Java_expo_modules_sarsatnative_NativeEngine_st
     cospas::cli::set_stop_requested(true);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_sarsatnative_NativeEngine_setPlaybackSpeed(JNIEnv* env, jobject, jint speed) {
+    try { cospas::cli::set_playback_speed(speed); }
+    catch (const std::exception& error) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), error.what());
+    }
+}
+
 extern "C" JNIEXPORT jdouble JNICALL
 Java_expo_modules_sarsatnative_NativeEngine_wavDuration(JNIEnv* env, jobject, jstring path) {
     const char* chars = env->GetStringUTFChars(path, nullptr);

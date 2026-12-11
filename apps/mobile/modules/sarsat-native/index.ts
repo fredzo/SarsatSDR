@@ -35,6 +35,7 @@ type SarsatNative = {
   wavDuration(path: string): Promise<number>;
   start(args: string[]): Promise<void>;
   stop(): void;
+  setPlaybackSpeed(speed: number): void;
   startRecording(): Promise<void>;
   stopRecording(): Promise<void>;
   writeFm(pcm: string, volume: number): void;

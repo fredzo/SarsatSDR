@@ -69,7 +69,7 @@ messages, selected frame, and map visible together.
 <td width="60%" valign="top"><a href="images/detection-guide.png"><img src="images/detection-guide.png" alt="Detection dashboard with nine numbered areas and a latched red FGB CLP indicator" width="100%"></a></td>
 <td valign="top">
 <ol>
-<li><strong>Connection and session status.</strong> ONLINE identifies the Android connection to the native service; it is not proof that a beacon is being received. RECEIVING means a session is running. STOPPED and RETRYING indicate an idle session or a receiver restart.</li>
+<li><strong>Connection and session status.</strong> ONLINE identifies the Android connection to the native service; it is not proof that a beacon is being received. RECEIVING means a session is running. STOPPED and RETRYING indicate an idle session or a receiver restart. Between these indicators and the spinner, a double-arrow badge shows accelerated WAV playback; a red recording icon with a small moving bar identifies active I/Q recording on every tab.</li>
 <li><strong>Acquisition indicator and timer.</strong> The cyan arc rotates while processing runs. With FGB countdown enabled, the number is either the remaining countdown or the elapsed count.</li>
 <li><strong>Start/stop reception.</strong> The green triangle starts the RTL-SDR receiver; the red square stops the active session. An active recording is finalized when reception stops.</li>
 <li><strong>Spectrum and detection indicators.</strong> Frequency runs horizontally; level runs vertically. Yellow FGB candidate markers show acquisition attempts, not confirmed decodes. The FGB/SGB meters report new detections. Their red <strong>CLP</strong> indicators latch independently: FGB when an extra eligible candidate cannot get a free decoder and its spectral peak stands at least 15 dB above the surrounding local power floor, SGB when more than ten candidate decoding windows overlap within one second (without limiting SGB decoding). Weak or diffuse rejected FGB candidates do not light CLP; their normal acquisition sensitivity is unchanged. New capacity events are ignored during the first three seconds of each acquisition while AGC settles, and are not replayed afterward. Reaching the FGB candidate limit alone does not light CLP. Each new capacity event restarts a two-minute hold; the indicator blinks rapidly during the final ten seconds, then turns off automatically. Long-press a CLP indicator to clear it immediately with the same confirmation beep as a countdown reset, at Notification volume. Indicators survive tab changes and new acquisitions while their timers run.</li>
@@ -438,7 +438,7 @@ WAV levels are relative and do not provide this RF power measurement.
 
 ## ⏯️ Player
 
-Player replays captures at their original pace. During live RTL-SDR reception,
+Player replays captures at their original pace or faster. During live RTL-SDR reception,
 the same screen provides recording controls.
 
 ### ▶️ Play a WAV
@@ -453,7 +453,7 @@ the same screen provides recording controls.
 <li><strong>Validated capture profile.</strong> Uses the tested decoder, DC-removal, and preroll settings for a known capture, without overwriting live radio settings. If no profile exists, use manual mode.</li>
 <li><strong>Explicit DC removal.</strong> Removes the mean I/Q offset before decoding. It is editable in manual mode; a validated profile determines it otherwise.</li>
 <li><strong>Noise preroll.</strong> Prepares decoder state before processing the capture. The engine repeats an initial portion of the WAV; reported frame times exclude this prefix. A profile controls the configured value when enabled. During playback this field counts down the remaining preroll milliseconds from the engine's processed samples, then stays at zero. The configured value returns when playback stops.</li>
-<li><strong>PLAY / STOP.</strong> PLAY starts or resumes playback and becomes PREROLL while the prefix is processed, then PLAYING when the capture begins. After reaching the end, PLAY restarts from the beginning with the configured preroll. STOP preserves the position; press STOP again while stopped to return to the beginning.</li>
+<li><strong>PLAY / STOP.</strong> PLAY starts playback at normal speed and becomes PREROLL while the prefix is processed, then PLAYING when the capture begins. Press it again during playback to cycle through <strong>×2, ×4, ×6, MAX</strong>, then normal speed. Faster modes display a double arrow and the speed on the button and in the header. STOP preserves the position and speed for the next PLAY; press STOP again while stopped to return to the beginning and normal speed. Loading another capture also resets speed. After reaching the end, PLAY restarts from the beginning with the configured preroll.</li>
 <li><strong>Active profile summary.</strong> Shows which generations and relevant FGB parameters the selected profile will use. Manual mode instead uses the decoder settings from Settings.</li>
 <li><strong>Progress bar.</strong> Drag the cursor to change playback position, whether stopped or playing. Seeking during playback restarts the decoder at the selected position.</li>
 </ol>
@@ -464,6 +464,10 @@ the same screen provides recording controls.
 The timestamp previews the cursor position while dragging; playback continues
 until release. Resuming away from zero or seeking skips noise preroll.
 Starting again from zero uses the configured preroll.
+Speed changes do not restart the decoder or skip I/Q samples. Frame timestamps
+remain source-relative. Decoder, FFT, and waterfall stay active; in faster modes,
+display updates are limited to ten per wall-clock second and FM audio is muted.
+MAX removes real-time pacing; actual speed depends on the device's processing capacity.
 
 Supported files contain **stereo I/Q**, not ordinary microphone audio:
 8-bit PCM, 16-bit PCM, or 32-bit floating-point WAV. Playback reads bounded blocks,

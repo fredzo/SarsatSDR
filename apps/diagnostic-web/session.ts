@@ -45,7 +45,8 @@ export class Session extends SessionCore {
       lines.on("line", handlers.line);
       child.on("error", handlers.error);
       child.on("close", code => { lines.close(); handlers.close(code); });
-      return { stop: () => child.stdin.end("stop\n"), kill: () => child.kill() };
+      return { stop: () => child.stdin.end("stop\n"), kill: () => child.kill(),
+        setPlaybackSpeed: speed => { child.stdin.write(`speed ${speed}\n`); } };
     };
     super(launch, () => samples, sample => join(root, "samples", sample), emit);
   }

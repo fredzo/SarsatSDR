@@ -27,11 +27,11 @@ import * as Clipboard from "expo-clipboard";
 import Svg, { G, Path, Polyline, Rect, SvgXml, Text as SvgText } from "react-native-svg";
 import qrcode from "qrcode-generator";
 import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileSearch, FileText, FlaskConical, FolderClock, FolderOpen, Globe, MapPin,
-  Navigation, Play, BoomBox, Radio, RadioTower, RefreshCw, Settings as SettingsIcon, Square, Usb, type LucideIcon,
+  Navigation, Play, FastForward, BoomBox, Radio, RadioTower, RefreshCw, Settings as SettingsIcon, Square, Usb, type LucideIcon,
   ArrowBigRight,
   ArrowBigLeft, Circle, CircleHelp, Coffee, Copy, ExternalLink, Minus, Pencil, Plus, Share2, Trash2, X } from "lucide-react-native";
 import { startSchema, playbackConfiguration, type Frame, type Info, type Settings, type SpectrumEvent,
-  type Diagnostics, type AcquisitionChannel, type ServerEvent } from "@sarsat/shared/protocol";
+  type Diagnostics, type AcquisitionChannel, type PlaybackSpeed, type ServerEvent } from "@sarsat/shared/protocol";
 import { beaconLocator, beaconPosition, geoUrl, googleMapsUrl, wazeUrl } from "@sarsat/shared/beacon-position";
 import { DecoderCapacityIndicators, fftMaxDb } from "@sarsat/shared/spectrum-display";
 import { Spectrum } from "./Spectrum";
@@ -49,7 +49,7 @@ import { createFmAudio } from "./fm-audio";
 import { OfficialDecoder } from "./OfficialDecoder";
 import { FrameSessions, formatSessionDate, localSessionDate, sessionExport, type Entry, type FrameSession, type SessionSummary } from "./frame-sessions";
 import { createSessionStorage, saveJson } from "./session-storage";
-import { playbackProgress, playbackStart, sourceTimestamp } from "./playback-progress";
+import { nextPlaybackSpeed, playbackProgress, playbackSpeedLabel, playbackStart, sourceTimestamp } from "./playback-progress";
 import appConfig from "../app.json";
 
 qrcode.stringToBytes = value => Array.from(
@@ -224,21 +224,30 @@ function PlayerTimestamp({ seconds, recording, prerollMs }: { seconds: number; r
   </View>;
 }
 
+function RecordingProgress({ miniature = false }: { miniature?: boolean }) {
+  const movement = useRef(new Animated.Value(0)).current;
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!width) return;
+    const animation = Animated.loop(Animated.timing(movement, {
+      toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: Platform.OS !== "web",
+      isInteraction: false,
+    }));
+    animation.start();
+    return () => { animation.stop(); movement.setValue(0); };
+  }, [width, movement]);
+  return <View accessibilityLabel="I/Q recording in progress" accessibilityRole="progressbar"
+    style={[s.progress, { marginTop: 0, backgroundColor: "#4a1616" }, miniature ? { width: 42, height: 3 } : s.fill]}
+    onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <Animated.View style={[s.progressBar, { backgroundColor: "#ff4444", width: width / 4,
+      transform: [{ translateX: movement.interpolate({ inputRange: [0, 1], outputRange: [-width / 4, width] }) }] }]} />
+  </View>;
+}
 function CaptureProgress({ current, duration, recording, seekable, preview, onPreview, onSeek }: {
   current: number; duration: number | null; recording: boolean; seekable: boolean; onSeek: (seconds: number) => void;
   preview: number | null; onPreview: (seconds: number | null) => void;
 }) {
-  const movement = useRef(new Animated.Value(0)).current;
-  const [width, setWidth] = useState(0);
   useEffect(() => () => onPreview(null), [onPreview]);
-  useEffect(() => {
-    if (!recording || !width) return;
-    const animation = Animated.loop(Animated.timing(movement, {
-      toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: Platform.OS !== "web",
-    }));
-    animation.start();
-    return () => { animation.stop(); movement.setValue(0); };
-  }, [recording, width, movement]);
   const shown = preview ?? current;
   return <View style={[s.row, { flexWrap: "nowrap", gap: 8, marginTop: 10 }]}>
     <Text style={s.progressTime} numberOfLines={1} accessibilityLabel={`Current source time ${sourceTimestamp(shown, "minutes")}`}>
@@ -249,14 +258,8 @@ function CaptureProgress({ current, duration, recording, seekable, preview, onPr
       minimumTrackTintColor="#3fe6e6" maximumTrackTintColor="#244444" thumbTintColor="#3fe6e6"
       onSlidingStart={onPreview} onValueChange={onPreview}
       onSlidingComplete={value => { onPreview(null); onSeek(Math.min(duration, Math.max(0, value))); }} />
-      : <View accessibilityLabel={recording ? "I/Q recording in progress" : "Capture progress"} accessibilityRole="progressbar"
-      style={[s.progress, s.fill, { marginTop: 0 }, recording && { backgroundColor: "#4a1616" }]}
-      onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    {recording
-      ? <Animated.View style={[s.progressBar, { backgroundColor: "#ff4444", width: width / 4,
-          transform: [{ translateX: movement.interpolate({ inputRange: [0, 1], outputRange: [-width / 4, width] }) }] }]} />
-      : null}
-    </View>}
+      : recording ? <RecordingProgress /> : <View accessibilityLabel="Capture progress" accessibilityRole="progressbar"
+          style={[s.progress, s.fill, { marginTop: 0 }]} />}
     <Text style={[s.progressTime, { textAlign: "right" }]} numberOfLines={1}
       accessibilityLabel={duration === null ? "Capture duration unknown" : `End source time ${sourceTimestamp(duration, "minutes")}`}>
       {duration === null ? "--:--" : sourceTimestamp(duration, "minutes")}</Text>
@@ -975,6 +978,13 @@ export default function App() {
   const [session, setSession] = useState<{ source: "rtl" | "sample"; centerHz: number; sampleRateHz: number; durationSeconds: number | null; noisePrerollMs?: number; startSeconds?: number } | null>(null);
   const [captureDuration, setCaptureDuration] = useState<number | null>(null);
   const [playerPosition, setPlayerPosition] = useState(0);
+  const [playerSpeed, setPlayerSpeed] = useState<PlaybackSpeed>(1);
+  const playerSpeedRef = useRef<PlaybackSpeed>(1);
+  function updatePlayerSpeed(speed: PlaybackSpeed) {
+    playerSpeedRef.current = speed;
+    setPlayerSpeed(speed);
+    if (speed !== 1) fmAudio.current?.reset();
+  }
   const [playerSeekPreview, setPlayerSeekPreview] = useState<number | null>(null);
   const [captureRevision, setCaptureRevision] = useState(0);
   const pendingSeek = useRef(false);
@@ -984,6 +994,7 @@ export default function App() {
   const [transport, setTransport] = useState<Transport | null>(null);
   const captureAvailable = !!info?.samples.includes(sample);
   const [frameSource] = useState({ label: null as string | null, centerHz: 406050000 });
+  useEffect(() => { updatePlayerSpeed(1); }, [sample, captureRevision]);
   useEffect(() => {
     let active = true;
     setCaptureDuration(null);
@@ -1042,6 +1053,7 @@ export default function App() {
           if (message.file) setMetrics(previous => previous ? { ...previous, recordingSamples: 0 } : previous);
           if (message.saved) setLastRecording(message.saved);
         }
+        else if (message.type === "playbackSpeed") updatePlayerSpeed(message.speed);
         else if (message.type === "session") {
           if (!history.acquisitionDate) await history.begin(message.startedAt ? new Date(message.startedAt) : new Date());
           fm.reset();
@@ -1052,6 +1064,7 @@ export default function App() {
           previousFgbCandidates.current = 0;
           capacityIndicators.current.beginSession();
           if (message.source === "sample") {
+            updatePlayerSpeed(message.playbackSpeed ?? 1);
             pendingSeek.current = false;
             setPlayerPosition(message.startSeconds ?? 0);
             setCaptureDuration(message.durationSeconds);
@@ -1061,7 +1074,9 @@ export default function App() {
           setSession(message); setLine(null); setChannels([]); setMetrics(null); setEpoch(value => value + 1);
         } else if (message.type === "fmAudio") {
           const prefs = receptionRef.current;
-          if (prefs.fgbFm && prefs.fgbFmVolume > 0) fm.write(message.pcm, prefs.fgbFmVolume);
+          if (prefs.fgbFm && prefs.fgbFmVolume > 0 &&
+              (frameSource.label === "RTL-SDR" || playerSpeedRef.current === 1))
+            fm.write(message.pcm, prefs.fgbFmVolume);
         } else if (message.type === "spectrum") setLine(message);
         else if (message.type === "acquisition") {
           setChannels(message.channels);
@@ -1130,6 +1145,7 @@ export default function App() {
     const parsed = startSchema.safeParse({ type: "start", source, centerHz: Math.round(center * 1e6),
       gainIndex: gain, agc, sample, removeDc, noisePrerollMs: preroll, fgbFm: receptionRef.current.fgbFm,
       ...(source === "sample" ? { startSeconds: playbackStart(playerPosition, captureDuration) } : {}),
+      playbackSpeed: source === "sample" ? playerSpeed : 1,
       ...(source === "sample" && useSampleProfile ? playback : {}),
       settings: { ...(source === "sample" && useSampleProfile ? playback?.settings : settings),
         fgbExcludedBands: receptionRef.current.fgbFrequencyFilters.filter(filter => filter.enabled && filter.preDecoder)
@@ -1150,7 +1166,7 @@ export default function App() {
       setSession(null);
       setStatus("starting");
       setActiveFgbMaxCandidates(parsed.data.settings.fgbMaxCandidates);
-      if (parsed.data.fgbFm && parsed.data.settings.fgb) fmAudio.current?.activate();
+      if (parsed.data.fgbFm && parsed.data.settings.fgb && parsed.data.playbackSpeed === 1) fmAudio.current?.activate();
       transport.send(parsed.data);
       return true;
     } catch (reason) {
@@ -1162,6 +1178,13 @@ export default function App() {
     } finally { setHistoryPending(false); }
   }
   function stop() { transport?.send({ type: "stop" }); }
+  function playCapture() {
+    if (status === "running" && session?.source === "sample") {
+      const speed = nextPlaybackSpeed(playerSpeed);
+      if (speed === 1 && receptionRef.current.fgbFm) fmAudio.current?.activate();
+      transport?.send({ type: "playbackSpeed", speed });
+    } else if (!busy) void start("sample");
+  }
   async function changeRecording(active: boolean) {
     setError("");
     setRecordingPending(true);
@@ -1336,6 +1359,15 @@ export default function App() {
           {connected ? Platform.OS === "web" ? "CONNECTED" : "ONLINE" : "OFFLINE"} · RTL-SDR</Text></View>
         <View style={s.row}><Led tone={receiving ? "green" : undefined} />
           <Text numberOfLines={1} style={[s.connection, s.receivingLabel]}>{receiving ? "RECEIVING" : status === "retrying" ? "RETRYING" : "STOPPED"}</Text></View>
+        <View style={s.activitySlot}>
+          {recordingFile ? <View style={s.recordingBadge} accessibilityLabel="Recording">
+            <Circle size={12} color="#ff4444" fill="#ff4444" />
+            <RecordingProgress miniature />
+          </View> : !rtlAcquisition && playerSpeed !== 1 ? <View style={s.speedBadge}
+              accessibilityLabel={`Playback speed ${playbackSpeedLabel(playerSpeed)}`}>
+            <FastForward size={13} color="#3fe6e6" /><Text style={s.speedText}>{playbackSpeedLabel(playerSpeed)}</Text>
+          </View> : null}
+        </View>
         <AcquisitionSpinner running={receiving} start={countdownStart} preferences={reception} play={playSound} />
         <Button iconOnly kind={busy ? "stop" : "primary"} icon={busy ? Square : Play}
           backgroundColor={busy ? "#4a1616" : undefined} title={busy ? "Stop reception" : "Start reception"}
@@ -1393,15 +1425,17 @@ export default function App() {
                     style={{ paddingHorizontal: 8 }}
                     disabled={status !== "running" || !!recordingFile || recordingPending || !transport?.startRecording}
                     onPress={() => { void changeRecording(true); }} />
-                : <Button kind="primary" icon={Play} title={playbackActive ? prerollRemaining ? "PREROLL" : "PLAYING" : "PLAY"}
-                    disabled={busy || historyPending || !historyReady || !connected || !info || !settings || !preferencesReady || !captureAvailable}
-                    onPress={() => { void start("sample"); }} />}</View>
+                : <Button kind="primary" icon={playerSpeed === 1 ? Play : FastForward}
+                    title={playerSpeed !== 1 ? playbackSpeedLabel(playerSpeed) : playbackActive ? prerollRemaining ? "PREROLL" : "PLAYING" : "PLAY"}
+                    disabled={(busy && !(status === "running" && session?.source === "sample")) ||
+                      historyPending || !historyReady || !connected || !info || !settings || !preferencesReady || !captureAvailable}
+                    onPress={playCapture} />}</View>
               <View style={s.fill}><Button icon={Square} title="STOP"
-                disabled={recordingPending || status === "stopping" || (!busy && playerPosition === 0)}
+                disabled={recordingPending || status === "stopping" || (!busy && playerPosition === 0 && playerSpeed === 1)}
                 onPress={() => {
                   if (recordingFile) void changeRecording(false);
                   else if (busy) stop();
-                  else setPlayerPosition(0);
+                  else { setPlayerPosition(0); updatePlayerSpeed(1); }
                 }} /></View>
             </View>
           <PlayerTimestamp seconds={playerSeekPreview ?? playerSeconds}
@@ -1669,6 +1703,11 @@ const s = StyleSheet.create({
   brandSpan: { fontSize: 10, letterSpacing: 1.3, color: "#99baba" },
   connection: { fontSize: 10, color: "#ffffff", letterSpacing: .5 },
   receivingLabel: { width: 74, flexShrink: 0 },
+  activitySlot: { width: 64, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  speedBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 4,
+    borderRadius: 4, borderWidth: 1, borderColor: "#3fe6e6", backgroundColor: "#003333" },
+  speedText: { fontSize: 11, fontWeight: "700", color: "#3fe6e6" },
+  recordingBadge: { alignItems: "center", gap: 5, padding: 4, borderWidth: 1, borderColor: "#ff4444", borderRadius: 4 },
   fill: { flex: 1, minHeight: 0, minWidth: 0 },
   dashboard: { flex: 1, minHeight: 0, flexDirection: "row", padding: 6, gap: 6 },
   dashboardColumn: { flex: 1, minWidth: 0, minHeight: 0, gap: 6 },

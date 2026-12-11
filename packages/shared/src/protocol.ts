@@ -93,10 +93,14 @@ export const acquisitionChannelSchema = z.object({
   channel: z.number().int().min(0).max(19), frequencyOffsetHz: finite, levelDbfs: finite,
 });
 export type AcquisitionChannel = z.infer<typeof acquisitionChannelSchema>;
+export const playbackSpeedSchema = z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(6), z.literal(0)]);
+export type PlaybackSpeed = z.infer<typeof playbackSpeedSchema>;
+export const speedSchema = z.object({ type: z.literal("playbackSpeed"), speed: playbackSpeedSchema });
 export const nativeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("session"), source: z.enum(["rtl", "sample"]), sampleRateHz: finite.positive(),
     centerHz: finite, durationSeconds: finite.nonnegative().nullable(), noisePrerollMs: finite.optional(),
     startSeconds: finite.nonnegative().optional(),
+    playbackSpeed: playbackSpeedSchema.optional(),
     label: z.string().optional(), startedAt: z.iso.datetime().optional() }),
   z.object({ type: z.literal("spectrum"), timeSeconds: finite, startHz: finite, binWidthHz: finite.positive(),
     displayOffsetDb: finite, fullBandwidthDbm: finite.nullable(), dbfs: z.array(finite.nullable()).length(1024) }),
@@ -119,6 +123,7 @@ export const nativeEventSchema = z.discriminatedUnion("type", [
   }).passthrough() }),
 ]);
 export const serverEventSchema = z.union([nativeEventSchema,
+  speedSchema,
   z.object({ type: z.literal("recording"), file: z.string().nullable(), saved: z.string().optional() }),
   z.object({ type: z.literal("status"), status: z.enum(["idle", "starting", "running", "stopping", "retrying"]) }),
   z.object({ type: z.literal("error"), message: z.string() }),
@@ -137,10 +142,11 @@ export const startSchema = z.object({
   sample: z.string().max(128).optional(),
   removeDc: z.boolean(), noisePrerollMs: z.number().int().min(0).max(10000),
   startSeconds: finite.nonnegative().optional(),
+  playbackSpeed: playbackSpeedSchema.default(1),
   settings: settingsSchema,
   fgbFm: z.boolean().optional(),
 }).refine(s => (s.bus === undefined) === (s.address === undefined), "Bus and address must be specified together");
-export const commandSchema = z.union([startSchema, retuneSchema, seekSchema, z.object({ type: z.literal("stop") })]);
+export const commandSchema = z.union([startSchema, retuneSchema, seekSchema, speedSchema, z.object({ type: z.literal("stop") })]);
 export type StartCommand = z.infer<typeof startSchema>;
 
 export const infoSchema = z.object({

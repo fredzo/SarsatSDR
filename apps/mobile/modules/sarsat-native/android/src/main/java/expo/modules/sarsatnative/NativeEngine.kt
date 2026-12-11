@@ -31,6 +31,7 @@ object NativeEngine {
 
   external fun run(arguments: Array<String>, sink: Sink): Int
   external fun stop()
+  external fun setPlaybackSpeed(speed: Int)
   external fun wavDuration(path: String): Double
   external fun startRecording(descriptor: Int)
   external fun stopRecording()

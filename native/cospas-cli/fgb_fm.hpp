@@ -99,6 +99,7 @@ public:
                 << ",\"pcm\":\"" << encoded << "\"}\n" << std::flush;
         used_ = 0;
     }
+    void reset() { used_ = 0; channel_ = -1; }
 
 private:
     void feed(std::complex<double> sample) {

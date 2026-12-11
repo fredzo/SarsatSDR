@@ -18,9 +18,10 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-import type { Info, ServerEvent } from "@sarsat/shared/protocol";
+import type { Info, PlaybackSpeed, ServerEvent } from "@sarsat/shared/protocol";
 
 export type Command = { type: "stop" } | { type: "retune"; centerHz: number } |
+  { type: "playbackSpeed"; speed: PlaybackSpeed } |
   { type: "seek"; seconds: number } | ({ type: "start" } & Record<string, unknown>);
 export type Transport = {
   info(): Promise<Info>;

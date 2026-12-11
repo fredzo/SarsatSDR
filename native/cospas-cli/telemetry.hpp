@@ -45,6 +45,8 @@ private:
 
 float spectrum_display_offset_db(std::size_t gain_index);
 bool stop_requested();
+int playback_speed();
+void set_playback_speed(int speed);
 #ifdef COSPAS_CLI_EMBEDDED
 void set_stop_requested(bool value);
 #endif

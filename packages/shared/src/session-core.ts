@@ -18,7 +18,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
-import { nativeEventSchema, retuneSchema, seekSchema, type ServerEvent, type StartCommand } from "./protocol";
+import { nativeEventSchema, retuneSchema, seekSchema, speedSchema, type PlaybackSpeed, type ServerEvent, type StartCommand } from "./protocol";
 
 export function argumentsFor(command: StartCommand, samples: string[], samplePath: (sample: string) => string): string[] {
   const s = command.settings;
@@ -55,6 +55,7 @@ export function argumentsFor(command: StartCommand, samples: string[], samplePat
     if (command.agc) args.push("--agc");
     if (command.bus !== undefined) args.push("--bus", String(command.bus), "--address", String(command.address));
   } else {
+    if (command.playbackSpeed !== 1) args.push("--playback-speed", String(command.playbackSpeed));
     if (command.removeDc) args.push("--remove-dc");
     args.push("--noise-preroll-ms", String(command.startSeconds ? 0 : command.noisePrerollMs));
     if (command.startSeconds) args.push("--start-seconds", String(command.startSeconds));
@@ -69,7 +70,7 @@ export type EngineHandlers = {
   close(code: number | null): void;
 };
 // stop() requests a graceful stop (stop<LF>); kill() aborts the engine.
-export type EngineProcess = { stop(): void; kill(): void };
+export type EngineProcess = { stop(): void; kill(): void; setPlaybackSpeed?(speed: PlaybackSpeed): void };
 export type EngineLauncher = (args: string[], handlers: EngineHandlers) => EngineProcess;
 
 export class SessionCore {
@@ -176,6 +177,18 @@ export class SessionCore {
       throw new Error("Seek exceeds capture duration");
     this.pendingRestart = { ...this.command, startSeconds: seconds, noisePrerollMs: 0 };
     this.requestStop();
+  }
+  setPlaybackSpeed(speed: PlaybackSpeed) {
+    speedSchema.parse({ type: "playbackSpeed", speed });
+    if (!this.command || this.command.source !== "sample" || !this.engine ||
+        (this.status !== "running" && !(this.status === "stopping" && this.pendingRestart)))
+      throw new Error("Playback speed requires an active WAV session");
+    if (!this.engine.setPlaybackSpeed) throw new Error("The native engine does not support playback speed");
+    if (this.status === "running") this.engine.setPlaybackSpeed(speed);
+    this.command = { ...this.command, playbackSpeed: speed };
+    if (this.pendingRestart) this.pendingRestart = { ...this.pendingRestart, playbackSpeed: speed };
+    if (this.lastSession) this.lastSession = { ...this.lastSession, playbackSpeed: speed };
+    this.emit({ type: "playbackSpeed", speed });
   }
   private requestStop() {
     if (this.retry) {

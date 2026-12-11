@@ -99,6 +99,7 @@ sockets.on("connection", (client: WebSocket) => {
       if (command.type === "stop") session.stop();
       else if (command.type === "retune") session.retune(command.centerHz);
       else if (command.type === "seek") session.seek(command.seconds);
+      else if (command.type === "playbackSpeed") session.setPlaybackSpeed(command.speed);
       else session.start(command);
     } catch (error) {
       send(client, { type: "error", message: error instanceof Error ? error.message : String(error) });

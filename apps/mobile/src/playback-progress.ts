@@ -18,6 +18,22 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import type { PlaybackSpeed } from "@sarsat/shared/protocol";
+
+export function nextPlaybackSpeed(speed: PlaybackSpeed): PlaybackSpeed {
+  switch (speed) {
+    case 1: return 2;
+    case 2: return 4;
+    case 4: return 6;
+    case 6: return 0;
+    case 0: return 1;
+  }
+}
+
+export function playbackSpeedLabel(speed: PlaybackSpeed) {
+  return speed === 0 ? "MAX" : `\u00d7${speed}`;
+}
+
 export function playbackProgress(samples: number, sampleRateHz: number, prerollMs: number, startSeconds = 0) {
   const processedMs = samples / sampleRateHz * 1000;
   return {

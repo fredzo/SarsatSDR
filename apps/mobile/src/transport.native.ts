@@ -20,7 +20,7 @@
 
 import * as DocumentPicker from "expo-document-picker";
 import { AppState } from "react-native";
-import { infoSchema, playbackProfilesSchema, retuneSchema, seekSchema, settingsSchema, startSchema } from "@sarsat/shared/protocol";
+import { infoSchema, playbackProfilesSchema, retuneSchema, seekSchema, settingsSchema, speedSchema, startSchema } from "@sarsat/shared/protocol";
 import { SessionCore, type EngineHandlers } from "@sarsat/shared/session-core";
 import SarsatNative from "../modules/sarsat-native";
 import type { Transport, TransportHandlers } from "./transport-types";
@@ -59,7 +59,8 @@ export function createTransport(handlers: TransportHandlers): Transport {
   const core = new SessionCore((args, engine) => {
     current = engine;
     SarsatNative.start(args).catch((error: Error) => { current = null; engine.error(error); engine.close(1); });
-    return { stop: () => SarsatNative.stop(), kill: () => SarsatNative.stop() };
+    return { stop: () => SarsatNative.stop(), kill: () => SarsatNative.stop(),
+      setPlaybackSpeed: speed => SarsatNative.setPlaybackSpeed(speed) };
   }, samples, sample => picked.get(sample) ?? `${SarsatNative.samplesDirectory()}/${sample}`, event => {
     if (event.type !== "recordingLimit") return handlers.event(event);
     recordingLimitReached = true;
@@ -118,6 +119,7 @@ export function createTransport(handlers: TransportHandlers): Transport {
         }
         if (command.type === "retune") return core.retune(retuneSchema.parse(command).centerHz);
         if (command.type === "seek") return core.seek(seekSchema.parse(command).seconds);
+        if (command.type === "playbackSpeed") return core.setPlaybackSpeed(speedSchema.parse(command).speed);
         const start = startSchema.parse(command);
         if (start.source === "sample" && start.sample && !picked.has(start.sample)) {
           const generation = ++preparingStart;

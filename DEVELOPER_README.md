@@ -536,7 +536,15 @@ shows playback source time excluding preroll, or the recorder's written sample c
 During preroll it shows negative remaining time in pale yellow.
 The WAV slider seeks by sample; active seeks restart the decoder, while STOP preserves
 position for PLAY and a second STOP resets it. PLAY after EOF restarts at zero with
-the configured preroll. DC preparation estimates the mean from at most the first
+the configured preroll. During playback, repeated PLAY cycles through x2, x4, x6,
+MAX, and x1 without restarting DSP; STOP preserves speed, while a second STOP or
+another capture resets it to x1. `--playback-speed` and live `speed N` control
+accept 1, 2, 4, 6, or 0 (MAX); Android uses an atomic JNI control. Every I/Q sample
+is decoded and source timestamps are unchanged. Faster modes mute FM and cap
+spectrum/acquisition/metrics emission to 10 Hz of wall time; frames remain lossless.
+The header reserves space for a speed badge or a miniature animated red recording
+indicator, visible across tabs.
+DC preparation estimates the mean from at most the first
 60 seconds, summing PCM integers directly without converting every sample to complex
 float. Short captures still use their complete input. The native process
 caches one mean, keyed by file identity, size, modification and change timestamps;

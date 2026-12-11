@@ -302,6 +302,7 @@ constexpr std::string_view usage =
     "  --events               JSONL UI events: spectrum, frames, ENG, metrics, final result\n"
     "  --fgb-fm               Include FGB FM PCM events; requires --events\n"
     "  --realtime             Pace WAV playback; requires --events\n"
+    "  --playback-speed N     WAV speed: 1, 2, 4, 6 or 0 (MAX); requires --events\n"
     "  --control-stdin        Stop gracefully on stop<LF> or pipe EOF; requires --events\n"
     "  --continuous           Receive until control stop; requires --events --control-stdin\n";
 
@@ -673,6 +674,8 @@ int cospas_cli_run(int argc, char** argv) {
         bool verbose = false;
         bool remove_dc = false;
         bool events = false, realtime = false, control_stdin = false, fgb_fm = false;
+        int initial_speed = 1;
+        bool speed_option = false;
         int noise_preroll_ms = 0;
         double start_seconds = 0;
         std::size_t block_samples = 0;
@@ -686,6 +689,10 @@ int cospas_cli_run(int argc, char** argv) {
             else if (arg == "--events") events = true;
             else if (arg == "--fgb-fm") fgb_fm = true;
             else if (arg == "--realtime") realtime = true;
+            else if (arg == "--playback-speed" && n + 1 < argc) {
+                initial_speed = number<int>(argv[++n], arg);
+                speed_option = true;
+            }
             else if (arg == "--control-stdin") control_stdin = true;
             else if (arg == "--verbose") verbose = true;
             else if (arg == "--remove-dc") remove_dc = true;
@@ -708,6 +715,9 @@ int cospas_cli_run(int argc, char** argv) {
         if (worker_queue && !block_samples)
             throw std::invalid_argument("--worker-queue requires --block-samples");
         if (realtime && !events) throw std::invalid_argument("--realtime requires --events");
+        if (speed_option && !events) throw std::invalid_argument("--playback-speed requires --events");
+        cospas::cli::set_playback_speed(initial_speed);
+        if (speed_option) realtime = true;
         if (control_stdin && !events) throw std::invalid_argument("--control-stdin requires --events");
         if (fgb_fm && !events) throw std::invalid_argument("--fgb-fm requires --events");
         if (events && worker_queue) throw std::invalid_argument("--events uses the incremental decoder directly");
@@ -773,6 +783,7 @@ int cospas_cli_run(int argc, char** argv) {
         cs_diagnostics diagnostics{};
         std::vector<cs_frame> frames;
         std::unique_ptr<cospas::cli::Spectrum> spectrum;
+        auto last_spectrum = std::chrono::steady_clock::time_point::min();
         const bool fine_audio_blocks = events && fgb_fm && settings.fgb && !block_samples;
         if (!block_samples && !events && original_samples > 32 * 1024 * 1024) block_samples = 65536;
         if (events) {
@@ -780,6 +791,11 @@ int cospas_cli_run(int argc, char** argv) {
             spectrum = std::make_unique<cospas::cli::Spectrum>(signal.sample_rate_hz, wav_center_hz,
                 [&](const auto& line, double time, float) {
                     time -= double(noise_preroll_ms) / 1000;
+                    const auto now = std::chrono::steady_clock::now();
+                    if (cospas::cli::playback_speed() != 1 &&
+                        last_spectrum != std::chrono::steady_clock::time_point::min() &&
+                        now - last_spectrum < std::chrono::milliseconds(100)) return;
+                    last_spectrum = now;
                     if (time > 0) emit_spectrum(line, time + source_offset, 0,
                         std::numeric_limits<float>::quiet_NaN(), wav_center_hz);
                 }, wav_center_hz);
@@ -787,6 +803,7 @@ int cospas_cli_run(int argc, char** argv) {
                       << ",\"centerHz\":" << wav_center_hz << ",\"durationSeconds\":" << double(original_samples) / signal.sample_rate_hz
                       << ",\"noisePrerollMs\":" << noise_preroll_ms
                       << ",\"startSeconds\":" << source_offset
+                      << ",\"playbackSpeed\":" << initial_speed
                       << ",\"dcRemovalApplied\":" << (remove_dc ? "true" : "false") << "}\n" << std::flush;
         }
         const auto collect = [&](cs_result* decoded, bool acquisition_tick = true) {
@@ -850,13 +867,21 @@ int cospas_cli_run(int argc, char** argv) {
             cs_stream* created = nullptr;
             check(cs_stream_create(&settings, signal.sample_rate_hz, block_samples, &created, &error), error);
             const std::unique_ptr<cs_stream, decltype(&cs_stream_destroy)> stream(created, cs_stream_destroy);
-            const auto play_started = std::chrono::steady_clock::now();
+            auto play_deadline = std::chrono::steady_clock::now();
+            auto last_telemetry = std::chrono::steady_clock::time_point::min();
+            int active_speed = initial_speed;
             for (std::size_t position = 0; position < total_samples;) {
                 if (control_stdin && cospas::cli::stop_requested()) break;
+                const int speed = cospas::cli::playback_speed();
+                if (speed != active_speed) {
+                    active_speed = speed;
+                    play_deadline = std::chrono::steady_clock::now();
+                    fm.reset();
+                }
                 const auto count = read_block(block);
                 check(cs_stream_push(stream.get(), position, CS_IQ_CF32, block.data(),
                                      count * sizeof(cospas::Sample), &decoded, &error), error);
-                if (fgb_fm && settings.fgb) {
+                if (fgb_fm && settings.fgb && active_speed == 1) {
                     cs_acquisition acquisition{};
                     check(cs_result_get_acquisition(decoded, &acquisition, sizeof(acquisition), &error), error);
                     fm.select(acquisition);
@@ -865,7 +890,11 @@ int cospas_cli_run(int argc, char** argv) {
                     if (audio_start < position + count)
                         fm.push(std::span(block).subspan(audio_start - position, position + count - audio_start));
                 }
-                const bool tick = !fine_audio_blocks || (position / block_samples + 1) % 4 == 0;
+                const auto now = std::chrono::steady_clock::now();
+                const bool tick = (!fine_audio_blocks || (position / block_samples + 1) % 4 == 0) &&
+                    (active_speed == 1 || last_telemetry == std::chrono::steady_clock::time_point::min() ||
+                     now - last_telemetry >= std::chrono::milliseconds(100));
+                if (tick) last_telemetry = now;
                 collect(decoded, tick);
                 if (spectrum) {
                     spectrum->push(std::span(block).first(count));
@@ -877,9 +906,11 @@ int cospas_cli_run(int argc, char** argv) {
                 }
                 position += count;
                 processed_samples = position;
-                if (realtime)
-                    std::this_thread::sleep_until(play_started + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                        std::chrono::duration<double>(double(position) / signal.sample_rate_hz)));
+                if (realtime && active_speed != 0) {
+                    play_deadline += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                        std::chrono::duration<double>(double(count) / signal.sample_rate_hz / active_speed));
+                    std::this_thread::sleep_until(play_deadline);
+                }
             }
             fm.flush();
             check(cs_stream_finish(stream.get(), &decoded, &error), error);

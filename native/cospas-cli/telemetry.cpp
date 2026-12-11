@@ -141,6 +141,14 @@ float spectrum_display_offset_db(std::size_t gain_index) {
     return float(20 * std::log10(128 * 2048 * .42) - 190.8) + dsp_tables::rtl_spectrum_gain_db[gain_index];
 }
 
+namespace { std::atomic<int> speed{1}; }
+int playback_speed() { return speed; }
+void set_playback_speed(int value) {
+    if (value != 0 && value != 1 && value != 2 && value != 4 && value != 6)
+        throw std::invalid_argument("Playback speed must be 1, 2, 4, 6 or 0 (MAX)");
+    speed = value;
+}
+
 #ifdef COSPAS_CLI_EMBEDDED
 namespace { std::atomic<bool> embedded_stop{false}; }
 void set_stop_requested(bool value) { embedded_stop = value; }
@@ -173,12 +181,20 @@ bool stop_requested() {
     static std::string command;
     command.append(buffer.data(), count);
     if (command.size() > 64) throw std::invalid_argument("UI control command is too long");
-    const auto end = command.find('\n');
-    if (end == std::string::npos) return false;
-    if (command != "stop\n" && command != "stop\r\n")
-        throw std::invalid_argument("Unknown UI control command");
-    command.clear();
-    return true;
+    while (true) {
+        const auto end = command.find('\n');
+        if (end == std::string::npos) return false;
+        auto line = command.substr(0, end);
+        command.erase(0, end + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == "stop") { command.clear(); return true; }
+        if (line == "speed 0") set_playback_speed(0);
+        else if (line == "speed 1") set_playback_speed(1);
+        else if (line == "speed 2") set_playback_speed(2);
+        else if (line == "speed 4") set_playback_speed(4);
+        else if (line == "speed 6") set_playback_speed(6);
+        else throw std::invalid_argument("Unknown UI control command");
+    }
 }
 #endif
 }

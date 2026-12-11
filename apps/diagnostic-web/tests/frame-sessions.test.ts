@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Frame } from "@sarsat/shared/protocol";
 import { FrameSessions, formatSessionDate, localSessionDate, type SessionStorage } from "../../mobile/src/frame-sessions";
-import { playbackProgress, playbackStart, sourceTimestamp } from "../../mobile/src/playback-progress";
+import { nextPlaybackSpeed, playbackProgress, playbackSpeedLabel, playbackStart, sourceTimestamp } from "../../mobile/src/playback-progress";
 
 const beforeMidnight = new Date(2026, 10, 25, 23, 59, 59);
 const afterMidnight = new Date(2026, 10, 26, 0, 0, 1);
@@ -88,6 +88,16 @@ test("Player restarts at zero after EOF but preserves stopped positions", () => 
   assert.equal(playbackStart(5, 12), 5);
   assert.equal(playbackStart(5, null), 5);
   assert.equal(playbackStart(0, 12), 0);
+});
+
+test("Player speed cycles through x2, x4, x6 and MAX before returning to normal", () => {
+  let speed = nextPlaybackSpeed(1);
+  const labels = [playbackSpeedLabel(speed)];
+  for (let n = 0; n < 4; n++) {
+    speed = nextPlaybackSpeed(speed);
+    labels.push(playbackSpeedLabel(speed));
+  }
+  assert.deepEqual(labels, ["\u00d72", "\u00d74", "\u00d76", "MAX", "\u00d71"]);
 });
 
 test("Daily sessions pin acquisition day across midnight and restore today's frames before a new start", async () => {
