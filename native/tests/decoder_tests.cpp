@@ -60,8 +60,11 @@ void fgb_ghost_filter() {
         const auto measured = cospas::fgb_foreign_carrier(carrier(offset), 0, 144);
         require(measured && std::abs(*measured - offset) < .01, "Foreign carrier measurement included Manchester data phase");
     }
-    for (const double offset : {-999.9, 0.0, 999.9})
+    for (const double offset : {-999.9, 0.0, 999.9}) {
+        const auto measured = cospas::fgb_carrier_offset(carrier(offset), 0, 144);
+        require(measured && std::abs(*measured - offset) < .01, "Centered carrier frequency was not measured");
         require(!cospas::fgb_foreign_carrier(carrier(offset), 0, 144), "A centered real carrier qualified as a ghost");
+    }
     auto incoherent = carrier(2800);
     for (std::size_t n = 0; n < incoherent.size(); ++n)
         incoherent[n] *= std::polar(1.0f, float(n * n));
@@ -122,6 +125,44 @@ void fgb_ghost_filter() {
         gate.accept(suspect, -28202, 0, output);
         gate.finish(output);
         require(output.size() == 1, "EOF or reset lost an unconfirmed suspect");
+    }
+    {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto duplicate = real;
+        duplicate.time_seconds = .01;
+        duplicate.fgb_bit_start_sample -= 72;
+        duplicate.raw_bits[120] ^= 1;
+        duplicate.corrected_bits[120] ^= 1;
+        gate.accept(real, {}, 0, output, -27900);
+        gate.accept(duplicate, {}, 0, output, -27920);
+        require(output.size() == 1, "An unprotected trailing-bit difference duplicated a valid burst");
+        gate.accept(duplicate, {}, 0, output, -27600);
+        require(output.size() == 2, "A distinct nearby carrier with the same protected payload was discarded");
+        duplicate.time_seconds += .01;
+        gate.accept(duplicate, {}, 0, output, -27900);
+        require(output.size() == 3, "A separate transmission with the same protected payload was discarded");
+    }
+    for (const bool suspect_first : {false, true}) {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto uncertain = suspect;
+        uncertain.bch_valid = {true, true};
+        uncertain.header_errors = 2;
+        uncertain.corrected_errors = {3, 2};
+        uncertain.frequency_offset_hz = -26775;
+        if (suspect_first) gate.accept(uncertain, {}, 0, output, -27920);
+        gate.accept(real, {}, 0, output, -27900);
+        if (!suspect_first) gate.accept(uncertain, {}, 0, output, -27920);
+        gate.finish(output);
+        require(output.size() == 1 && output[0].raw_bits == real.raw_bits,
+                "A maximally corrected ghost survived an exact neighbor on the same carrier");
+        gate.reset();
+        output.clear();
+        gate.accept(real, {}, 0, output, -27900);
+        gate.accept(uncertain, {}, 0, output, -26800);
+        gate.finish(output);
+        require(output.size() == 2, "A valid neighboring carrier was mistaken for a corrected ghost");
     }
 }
 
@@ -188,6 +229,16 @@ void fgb_candidate_admission() {
     settings.center_frequency_hz = 0;
     require(cospas::FgbCandidates(power, rise, settings).select({}, true).bin == 1100,
             "An unknown RF reference was treated as a nominal acquisition center");
+    power.fill(-70);
+    rise.fill(0);
+    power[1000] = power[1012] = -20;
+    rise[1012] = 30;
+    const std::array nearby{cospas::FgbCandidates::Occupied{(1000 - 1023) * 56.25, false}};
+    require(cospas::FgbCandidates(power, rise, settings).select(nearby, false).bin == 1012,
+            "A distinct resolved peak within 2.8125 kHz was rejected");
+    std::fill(power.begin() + 1000, power.begin() + 1013, -20);
+    require(cospas::FgbCandidates(power, rise, settings).select(nearby, false).rise < settings.fgb_over_peak_db,
+            "One spectral lobe was assigned repeatedly");
 }
 
 void fgb_capacity_peaks() {

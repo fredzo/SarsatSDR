@@ -198,6 +198,15 @@ public:
     double frequency() const { return frequency_; }
     float level_dbfs() const { return level_dbfs_; }
     float above_noise_db() const { return above_noise_db_; }
+    std::optional<double> measured_carrier(const Frame& frame) const {
+        if (frame.fgb_bit_start_sample < 0 ||
+            std::size_t(frame.fgb_bit_start_sample) > count_ ||
+            frame.raw_bits.size() > (count_ - std::size_t(frame.fgb_bit_start_sample)) / 18)
+            return {};
+        const auto offset = fgb_carrier_offset(std::span(carrier_).first(count_),
+            std::size_t(frame.fgb_bit_start_sample), frame.raw_bits.size());
+        return offset ? std::optional(frequency_ + *offset) : std::nullopt;
+    }
     std::optional<double> foreign_carrier(const Frame& frame) const {
         if (frame.bch_valid[0] || (frame.bch_count == 2 && frame.bch_valid[1])) return {};
         const auto offset = fgb_foreign_carrier(std::span(carrier_).first(count_),
@@ -635,6 +644,7 @@ public:
         base = 0;
         frame_gate.reset();
         history.clear();
+        pending.clear();
         for (auto& channel : channels) channel.reset();
     }
     void process(std::span<const Sample> block, std::vector<Frame>& frames) {
@@ -691,6 +701,29 @@ public:
             }
             const bool congested = count >= pressure_limit;
             count = initial_count;
+            const auto history_start = base + 1600 - history.size() * 1600;
+            std::erase_if(pending, [&](const auto& entry) { return entry.start < history_start; });
+            for (auto& channel : active_channels) {
+                if (channel.busy() || pending.empty()) continue;
+                const auto best = std::max_element(pending.begin(), pending.end(), [](const auto& a, const auto& b) {
+                    if (a.strong != b.strong) return !a.strong;
+                    return a.peak.rise < b.peak.rise;
+                });
+                const auto entry = *best;
+                pending.erase(best);
+                channel.start(entry.peak.frequency(), entry.start, entry.level, entry.peak.rise,
+                              entry.peak.broadband, entry.strong);
+                for (auto n = std::size_t((entry.start - history_start) / 1600); n + 1 < history.size(); ++n) {
+                    auto frame = channel.process(history[n]);
+                    if (frame) {
+                        const auto foreign = channel.foreign_carrier(*frame);
+                        const auto carrier = channel.measured_carrier(*frame);
+                        frame_gate.accept(std::move(*frame), foreign, base, frames, carrier);
+                    }
+                }
+                if (channel.busy()) occupied[count++] = {entry.peak.frequency(), entry.peak.broadband};
+                ++diagnostics.fgb_candidates;
+            }
             const auto candidate = [&] { return candidates.select(std::span(occupied).first(count), congested); };
             for (auto& channel : active_channels) {
                 if (channel.busy()) continue;
@@ -707,16 +740,42 @@ public:
                     occupied[count++] = {selected.frequency(), selected.broadband};
                 }
             }
-            if (base + block.size() >= 3 * 230400 &&
-                std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); }) &&
-                candidates.select(std::span(occupied).first(count), congested, true).rise >= settings.fgb_over_peak_db)
-                ++diagnostics.fgb_capacity_rejections;
+            if (std::all_of(active_channels.begin(), active_channels.end(), [](const auto& channel) { return channel.busy(); })) {
+                const auto missed = candidates.select(std::span(occupied).first(count), congested, true);
+                if (base + block.size() >= 3 * 230400 && missed.rise >= settings.fgb_over_peak_db)
+                    ++diagnostics.fgb_capacity_rejections;
+                for (int attempt = 0; attempt < 3; ++attempt) {
+                    std::array<FgbCandidates::Occupied, 2 * fgb_channel_count> tracked{};
+                    std::copy_n(occupied.begin(), count, tracked.begin());
+                    auto tracked_count = count;
+                    for (const auto& entry : pending)
+                        tracked[tracked_count++] = {entry.peak.frequency(), entry.peak.broadband};
+                    const auto peak = candidates.select(std::span(tracked).first(tracked_count), congested);
+                    if (peak.rise < settings.fgb_over_peak_db) break;
+                    const PendingPeak entry{peak, base, power[std::size_t(peak.bin)] + 58 -
+                        float(20 * std::log10(2048 * .42)), candidates.strong(peak.bin)};
+                    if (pending.size() < fgb_channel_count) {
+                        pending.push_back(entry);
+                    } else {
+                        const auto weakest = std::min_element(pending.begin(), pending.end(), [](const auto& a, const auto& b) {
+                            if (a.strong != b.strong) return !a.strong;
+                            return a.peak.rise < b.peak.rise;
+                        });
+                        if ((!entry.strong && weakest->strong) ||
+                            (entry.strong == weakest->strong && entry.peak.rise <= weakest->peak.rise + 2))
+                            break;
+                        *weakest = entry;
+                    }
+                }
+            }
             std::move(spectrum_buffer.begin() + 2048, spectrum_buffer.begin() + static_cast<std::ptrdiff_t>(available),
                       spectrum_buffer.begin());
             available -= 2048;
         }
         for (auto& channel : active_channels) {
             auto frame = channel.process(block);
+            std::optional<double> replay_carrier;
+            bool history_recovered = false;
             if (channel.take_history_trial() && channel.start_sample() >= pre_trigger_blocks * 1600) {
                 const auto replay_start = channel.start_sample() - pre_trigger_blocks * 1600;
                 const auto history_start = base + 1600 - history.size() * 1600;
@@ -730,6 +789,8 @@ public:
                         if (recovered && recovered->header_errors == 0 && recovered->bch_valid[0] &&
                             recovered->bch_valid[1] && recovered->corrected_errors[0] == 0 &&
                             recovered->corrected_errors[1] == 0) {
+                            replay_carrier = replay.measured_carrier(*recovered);
+                            history_recovered = true;
                             frame = std::move(recovered);
                             channel.finish_trial();
                             break;
@@ -739,7 +800,8 @@ public:
             }
             if (!frame) continue;
             const auto foreign = channel.foreign_carrier(*frame);
-            frame_gate.accept(std::move(*frame), foreign, base, frames);
+            const auto carrier = history_recovered ? replay_carrier : channel.measured_carrier(*frame);
+            frame_gate.accept(std::move(*frame), foreign, base, frames, carrier);
         }
         frame_gate.advance(base, frames);
         for (std::size_t n = 0; n < channels.size(); ++n)
@@ -749,6 +811,12 @@ public:
     }
     void finish(std::vector<Frame>& frames) { frame_gate.finish(frames); }
 private:
+    struct PendingPeak {
+        FgbCandidates::Peak peak;
+        std::uint64_t start;
+        float level;
+        bool strong;
+    };
     const DecoderSettings& settings;
     DecodeDiagnostics& diagnostics;
     Fft fft;
@@ -760,6 +828,7 @@ private:
     std::array<FgbChannel, fgb_channel_count> channels;
     std::array<Sample, 2848> spectrum_buffer{};
     std::deque<std::array<Sample, 1600>> history;
+    std::vector<PendingPeak> pending;
     std::size_t available{};
     std::uint64_t base{};
 };

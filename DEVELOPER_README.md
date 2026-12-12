@@ -668,15 +668,21 @@ FGB admission previews the eligible peaks before assigning slots. If they would
 fill the configured budget, resolved narrow peaks take precedence over ambiguous
 peaks on a broad spectral rise. Further ambiguous trials on a lobe are admitted only
 while its count is below `max(1, max_candidates / 5)`, including existing trials
-and their normal frequency reservations. Previously admitted trials are never
-revoked; resolved carriers are not subject to that quota.
+and peaks awaiting a slot. Resolved carriers are not subject to that quota.
 Ambiguous trials get a soft 0..3 dB ranking bonus near the absolute
 406.022..406.076 MHz nominal channels, spaced by 3 kHz, when the RF reference is
 known. This never snaps the measured frequency or overrides PRE exclusions.
-Outside predicted saturation, the original peak ranking and 2.8125 kHz exclusion
-remain unchanged. Existing decodes, thresholds, PLL/BCH and SGB processing are not
-interrupted or modified. Under congestion this is an admission trade-off, not a
-guarantee of recovering every weak signal under an interferer or RF clipping.
+Nearby peaks are associated by their spectral shape rather than a fixed
+2.8125 kHz exclusion. Up to 20 additional peaks can wait for an available
+decoder, with strong peaks preferred; their retained I/Q is replayed when a
+slot opens. Active decoders remain limited by `max_candidates`. The queue and
+778 ms history are bounded, so peaks can expire or be displaced under sustained
+congestion. A post-decode gate suppresses duplicate FGB results using protected
+bits, header timing and measured carrier when available. It falls back to
+candidate frequency when carrier estimation is unreliable, so very close
+simultaneous transmissions cannot always be distinguished.
+Under congestion this is an admission trade-off, not a guarantee of recovering
+every weak signal under an interferer or RF clipping.
 FGB capacity rejections require a missed eligible candidate at least 15 dB above
 the mean local spectral power at offsets +/-9..24 FFT bins (excluding the main
 lobe), in addition to the normal temporal-rise threshold. Weak or diffuse

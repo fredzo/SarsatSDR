@@ -186,6 +186,34 @@ int main(int argc, char** argv) {
         require(ordinary.frames.size() == 1 && ordinary.target_end - ordinary.target_start < .55,
                 "Ordinary frame timing changed");
         {
+            auto input = signal(false, .15f);
+            for (std::size_t n = std::size_t(2.98 * rate); n < std::size_t(3.30 * rate); ++n) {
+                const double t = double(n) / rate;
+                for (const double frequency : {-33000.0, -24000.0, 5000.0, 15000.0, 27000.0})
+                    input[n] += std::polar(.08f, float(std::remainder(2 * std::numbers::pi * frequency * t,
+                                                                    2 * std::numbers::pi)));
+            }
+            const auto received = receive(input, 5, 406050000, 1600);
+            require(received.capacity_rejections > 0 && received.frames.size() == 1 &&
+                    received.frames[0].corrected_bits == word(),
+                    "A strong candidate missed during saturation was not recovered exactly once");
+        }
+        {
+            auto input = signal(false, .15f);
+            const auto neighbor = signal(false, .15f, -14000);
+            for (std::size_t n = 0; n < input.size(); ++n) input[n] += neighbor[n];
+            const auto received = receive(input, 5, 406050000, 1600);
+            require(received.frames.size() == 2 &&
+                    received.frames[0].corrected_bits == word() && received.frames[1].corrected_bits == word() &&
+                    std::any_of(received.frames.begin(), received.frames.end(), [](const auto& frame) {
+                        return std::abs(frame.frequency_offset_hz + 16000) < 300;
+                    }) &&
+                    std::any_of(received.frames.begin(), received.frames.end(), [](const auto& frame) {
+                        return std::abs(frame.frequency_offset_hz + 14000) < 300;
+                    }),
+                    "Two distinguishable simultaneous carriers were merged");
+        }
+        {
             auto damaged = word();
             for (const int bit : {30, 39, 48, 57}) damaged[std::size_t(bit)] ^= 1;
             require(!cospas::BchDecoder(7, 0x89, 3).decode(std::span(damaged).subspan(24, 82)).valid,

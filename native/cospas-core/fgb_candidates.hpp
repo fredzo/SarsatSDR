@@ -82,7 +82,7 @@ public:
                 [&](const auto& band) { return std::abs(frequency - band.offset_hz) <= band.deviation_hz; }))
                 continue;
             if (std::any_of(occupied.begin(), occupied.end(),
-                [&](const auto& other) { return std::abs(other.frequency - frequency) < 50 * bin_hz; }))
+                [&](const auto& other) { return same_peak(n, other.frequency); }))
                 continue;
             const auto peak = rise_[n];
             if (!(rise_[n - 40] < peak && rise_[n + 40] < peak)) continue;
@@ -111,6 +111,22 @@ public:
 
 private:
     static constexpr float strong_peak_db = 15;
+
+    bool same_peak(int bin, double frequency) const {
+        const int other = int(std::lround(frequency / bin_hz)) + 1023;
+        if (other < 2 || other >= int(power_.size()) - 2 || std::abs(other - bin) >= 16) return false;
+        if (!strong(bin)) return true;
+        const auto smooth = [&](int n) {
+            double sum = 0;
+            for (int delta = -2; delta <= 2; ++delta)
+                sum += energy_[std::size_t(n + delta)];
+            return 10 * std::log10(sum / 5);
+        };
+        const double floor = std::min(smooth(bin), smooth(other)) - 6;
+        for (int n = std::min(bin, other) + 1; n < std::max(bin, other); ++n)
+            if (smooth(n) < floor) return false;
+        return true;
+    }
 
     double local_peak_db(int bin) const {
         // Exclude the Blackman main lobe from the local spectral floor.
