@@ -86,45 +86,89 @@ void fgb_ghost_filter() {
     for (const bool suspect_first : {false, true}) {
         cospas::FgbFrameGate gate(settings);
         std::vector<cospas::Frame> output;
-        if (suspect_first) gate.accept(suspect, -28202, 160000, output);
-        gate.accept(real, {}, 196800, output);
-        if (!suspect_first) gate.accept(suspect, -28202, 196800, output);
+        if (suspect_first) gate.accept(suspect, 160000, output);
+        gate.accept(real, 196800, output);
+        if (!suspect_first) gate.accept(suspect, 196800, output);
         gate.advance(400000, output);
         gate.finish(output);
         require(output.size() == 1 && output[0].raw_bits == real.raw_bits,
                 "A coincident valid neighbor did not remove the ghost in both completion orders");
     }
-    for (const int variation : {0, 1, 2, 3}) {
+    for (const int variation : {0, 1, 2}) {
         cospas::FgbFrameGate gate(settings);
         std::vector<cospas::Frame> output;
         auto neighbor = real;
-        if (variation == 0) neighbor.time_seconds = 1;
+        if (variation == 0) neighbor.time_seconds = 1.1;
         if (variation == 1) neighbor.frequency_offset_hz = -20000;
-        if (variation == 2) neighbor.frequency_offset_hz = -27000;
-        if (variation == 3) neighbor.bch_valid = {false, false};
-        gate.accept(neighbor, {}, 0, output);
-        gate.accept(suspect, -28202, 0, output);
-        gate.advance(115199, output);
+        if (variation == 2) neighbor.frequency_offset_hz = -38000;
+        gate.accept(neighbor, 0, output);
+        gate.accept(suspect, 0, output);
+        gate.advance(460799, output);
         require(output.size() == 1, "A suspect without a matching neighbor was released before its bounded wait");
-        gate.advance(115200, output);
+        gate.advance(460800, output);
         require(output.size() == 2 && output.back().raw_bits == suspect.raw_bits,
                 "A noncoincident, distant, differently centered or invalid neighbor hid a real failure");
     }
     {
         cospas::FgbFrameGate gate(settings);
         std::vector<cospas::Frame> output;
-        gate.accept(real, {}, 0, output);
-        gate.accept(suspect, {}, 0, output);
+        gate.accept(real, 0, output);
+        gate.accept(suspect, 0, output);
         auto partial = suspect;
         partial.corrected_bits[30] ^= 1;
         partial.bch_valid[1] = true;
-        gate.accept(partial, -28202, 0, output);
-        require(output.size() == 3, "A valid neighbor hid a centered invalid frame or a partially valid frame");
+        gate.accept(partial, 0, output);
+        gate.finish(output);
+        require(output.size() == 1, "A valid neighbor did not hide nearby invalid frames");
         gate.reset();
         output.clear();
-        gate.accept(suspect, -28202, 0, output);
+        gate.accept(suspect, 0, output);
         gate.finish(output);
         require(output.size() == 1, "EOF or reset lost an unconfirmed suspect");
+    }
+    for (const bool invalid_first : {false, true}) {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto invalid = real;
+        invalid.bch_valid = {false, false};
+        invalid.time_seconds = .75;
+        invalid.frequency_offset_hz += 6000;
+        if (invalid_first) gate.accept(invalid, 0, output);
+        gate.accept(real, 0, output);
+        if (!invalid_first) gate.accept(invalid, 0, output);
+        gate.finish(output);
+        require(output.size() == 1 && output[0].bch_valid[0],
+                "A valid neighbor did not suppress an invalid frame at the window boundary");
+    }
+    {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        gate.accept(suspect, 0, output, {}, false);
+        gate.finish(output);
+        require(output.empty(), "An invalid frame without a stable preamble was emitted");
+        std::vector<cospas::Sample> tone(720);
+        for (std::size_t n = 0; n < tone.size(); ++n)
+            tone[n] = std::polar(1.0f, float(2 * std::numbers::pi * 300 * n / 7200));
+        require(cospas::fgb_stable_preamble(tone, tone.size()), "Stable unmodulated carrier was rejected");
+        for (std::size_t n = 0; n < tone.size(); ++n)
+            tone[n] *= std::polar(1.0f, (n / 9) % 2 ? -1.1f : 1.1f);
+        require(!cospas::fgb_stable_preamble(tone, tone.size()), "Manchester modulation qualified as a stable preamble");
+        for (std::size_t n = 0; n < tone.size(); ++n)
+            tone[n] = std::polar(1.0f, float(2 * std::numbers::pi * 1200 * n / 7200));
+        require(!cospas::fgb_stable_preamble(tone, tone.size()), "A distant carrier qualified as the candidate's preamble");
+    }
+    {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto first = suspect;
+        first.bch_valid = {false, true};
+        auto second = first;
+        second.frequency_offset_hz += 1000;
+        second.corrected_bits[30] ^= 1;
+        gate.accept(first, 0, output);
+        gate.accept(second, 0, output);
+        gate.finish(output);
+        require(output.size() == 1, "An invalid frame with matching BCH-2 was emitted twice");
     }
     {
         cospas::FgbFrameGate gate(settings);
@@ -134,13 +178,13 @@ void fgb_ghost_filter() {
         duplicate.fgb_bit_start_sample -= 72;
         duplicate.raw_bits[120] ^= 1;
         duplicate.corrected_bits[120] ^= 1;
-        gate.accept(real, {}, 0, output, -27900);
-        gate.accept(duplicate, {}, 0, output, -27920);
+        gate.accept(real, 0, output, -27900);
+        gate.accept(duplicate, 0, output, -27920);
         require(output.size() == 1, "An unprotected trailing-bit difference duplicated a valid burst");
-        gate.accept(duplicate, {}, 0, output, -27600);
+        gate.accept(duplicate, 0, output, -27600);
         require(output.size() == 2, "A distinct nearby carrier with the same protected payload was discarded");
         duplicate.time_seconds += .01;
-        gate.accept(duplicate, {}, 0, output, -27900);
+        gate.accept(duplicate, 0, output, -27900);
         require(output.size() == 3, "A separate transmission with the same protected payload was discarded");
     }
     for (const bool suspect_first : {false, true}) {
@@ -151,18 +195,31 @@ void fgb_ghost_filter() {
         uncertain.header_errors = 2;
         uncertain.corrected_errors = {3, 2};
         uncertain.frequency_offset_hz = -26775;
-        if (suspect_first) gate.accept(uncertain, {}, 0, output, -27920);
-        gate.accept(real, {}, 0, output, -27900);
-        if (!suspect_first) gate.accept(uncertain, {}, 0, output, -27920);
+        if (suspect_first) gate.accept(uncertain, 0, output, -27920);
+        gate.accept(real, 0, output, -27900);
+        if (!suspect_first) gate.accept(uncertain, 0, output, -27920);
         gate.finish(output);
         require(output.size() == 1 && output[0].raw_bits == real.raw_bits,
                 "A maximally corrected ghost survived an exact neighbor on the same carrier");
         gate.reset();
         output.clear();
-        gate.accept(real, {}, 0, output, -27900);
-        gate.accept(uncertain, {}, 0, output, -26800);
+        gate.accept(real, 0, output, -27900);
+        gate.accept(uncertain, 0, output, -26800);
         gate.finish(output);
         require(output.size() == 2, "A valid neighboring carrier was mistaken for a corrected ghost");
+    }
+    for (const bool suspect_first : {false, true}) {
+        cospas::FgbFrameGate gate(settings);
+        std::vector<cospas::Frame> output;
+        auto uncertain = suspect;
+        uncertain.bch_valid = {true, true};
+        uncertain.header_errors = 2;
+        uncertain.corrected_errors = {2, 2};
+        if (suspect_first) gate.accept(uncertain, 0, output, {}, false);
+        gate.accept(real, 0, output, -27900);
+        if (!suspect_first) gate.accept(uncertain, 0, output, {}, false);
+        gate.finish(output);
+        require(output.size() == 1, "A corrected ghost without a stable preamble survived an exact neighbor");
     }
 }
 

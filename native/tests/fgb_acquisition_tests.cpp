@@ -226,9 +226,9 @@ int main(int argc, char** argv) {
             const auto received = receive(input, 5, 406050000, 4093, rate, settings);
             require(std::any_of(received.frames.begin(), received.frames.end(), [&](const auto& frame) {
                 return frame.corrected_bits == word() && frame.bch_valid[0];
-            }) && std::any_of(received.frames.begin(), received.frames.end(), [&](const auto& frame) {
+            }) && std::none_of(received.frames.begin(), received.frames.end(), [&](const auto& frame) {
                 return frame.raw_bits == damaged && !frame.bch_valid[0];
-            }), "A simultaneous valid FGB neighbor hid a real invalid frame 3 kHz away");
+            }), "A simultaneous valid FGB neighbor did not suppress the invalid frame 3 kHz away");
         }
         const auto header_time = [](const cospas::Frame& frame) {
             return frame.time_seconds + double(frame.fgb_bit_start_sample) / 7200;

@@ -899,7 +899,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [frequencyFiltersOpen, setFrequencyFiltersOpen] = useState(false);
-  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(5);
+  const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(10);
   const [recordingFile, setRecordingFile] = useState<string | null>(null);
   const [lastRecording, setLastRecording] = useState("");
   const [recordingPending, setRecordingPending] = useState(false);
@@ -1274,7 +1274,7 @@ export default function App() {
     onFgbClipReset={() => resetCapacityIndicator("fgb")}
     onSgbClipReset={() => resetCapacityIndicator("sgb")}
     epoch={epoch} floor={base} range={range} average={average} speed={waterfallSpeed}
-    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 5} compact={compact}
+    sgbDetections={sgbDetections} fgbDetections={fgbDetections} fgbMaxCandidates={busy ? activeFgbMaxCandidates : settings?.fgbMaxCandidates ?? 10} compact={compact}
     automatic={waterfallAutomatic} calibrationDb={session?.source === "rtl" ? calibrationDb : 0} relative={session?.source === "sample"} />;
   const frameActions = <View style={[s.row, { padding: 8 }]}>
     <View style={s.fill}><Text style={[s.h3, { marginBottom: 0 }]}>FRAMES ({frameCount})</Text>
@@ -1373,9 +1373,15 @@ export default function App() {
           {recordingFile ? <View style={s.recordingBadge} accessibilityLabel="Recording">
             <Circle size={12} color="#ff4444" fill="#ff4444" />
             <RecordingProgress miniature />
-          </View> : !rtlAcquisition && playerSpeed !== 1 ? <View style={s.speedBadge}
+          </View> : !rtlAcquisition && (session?.source === "sample" || playerSpeed !== 1) ? <View style={s.speedBadge}
               accessibilityLabel={`Playback speed ${playbackSpeedLabel(playerSpeed)}`}>
-            <FastForward size={13} color="#3fe6e6" /><Text style={s.speedText}>{playbackSpeedLabel(playerSpeed)}</Text>
+            <View style={[s.row, { gap: 4 }]}>{playerSpeed === 1 ? <Play size={13} color="#3fe6e6" /> : <FastForward size={13} color="#3fe6e6" />}
+              <Text style={s.speedText}>{playbackSpeedLabel(playerSpeed)}</Text></View>
+            <View accessibilityLabel="Playback progress" accessibilityRole="progressbar"
+              accessibilityValue={captureDuration ? { min: 0, max: captureDuration, now: Math.min(captureDuration, playerPosition) } : undefined}
+              style={[s.progress, { width: 42, height: 3, marginTop: 0 }]}>
+              <View style={[s.progressBar, { width: `${captureDuration ? clamp((playerSeekPreview ?? playerPosition) / captureDuration, 0, 1) * 100 : 0}%` }]} />
+            </View>
           </View> : null}
         </View>
         <AcquisitionSpinner running={receiving} start={countdownStart} preferences={reception} play={playSound} />
@@ -1714,7 +1720,7 @@ const s = StyleSheet.create({
   connection: { fontSize: 10, color: "#ffffff", letterSpacing: .5 },
   receivingLabel: { width: 74, flexShrink: 0 },
   activitySlot: { width: 64, alignItems: "center", justifyContent: "center", flexShrink: 0 },
-  speedBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 4,
+  speedBadge: { alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 4,
     borderRadius: 4, borderWidth: 1, borderColor: "#3fe6e6", backgroundColor: "#003333" },
   speedText: { fontSize: 11, fontWeight: "700", color: "#3fe6e6" },
   recordingBadge: { alignItems: "center", gap: 5, padding: 4, borderWidth: 1, borderColor: "#ff4444", borderRadius: 4 },

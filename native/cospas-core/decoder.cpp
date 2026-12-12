@@ -207,11 +207,11 @@ public:
             std::size_t(frame.fgb_bit_start_sample), frame.raw_bits.size());
         return offset ? std::optional(frequency_ + *offset) : std::nullopt;
     }
-    std::optional<double> foreign_carrier(const Frame& frame) const {
-        if (frame.bch_valid[0] || (frame.bch_count == 2 && frame.bch_valid[1])) return {};
-        const auto offset = fgb_foreign_carrier(std::span(carrier_).first(count_),
-            std::size_t(frame.fgb_bit_start_sample), frame.raw_bits.size());
-        return offset ? std::optional(frequency_ + *offset) : std::nullopt;
+    bool stable_preamble(const Frame& frame) const {
+        return (acceptable(frame) && (frame.bch_count != 2 || frame.header_errors < 2 ||
+                frame.corrected_errors[0] < 2 || frame.corrected_errors[1] < 2)) ||
+            frame.fgb_bit_start_sample < 0 ||
+            fgb_stable_preamble(std::span(carrier_).first(count_), std::size_t(frame.fgb_bit_start_sample));
     }
     bool broadband() const { return broadband_; }
     std::uint64_t start_sample() const { return start_; }
@@ -716,9 +716,9 @@ public:
                 for (auto n = std::size_t((entry.start - history_start) / 1600); n + 1 < history.size(); ++n) {
                     auto frame = channel.process(history[n]);
                     if (frame) {
-                        const auto foreign = channel.foreign_carrier(*frame);
                         const auto carrier = channel.measured_carrier(*frame);
-                        frame_gate.accept(std::move(*frame), foreign, base, frames, carrier);
+                        const auto stable = channel.stable_preamble(*frame);
+                        frame_gate.accept(std::move(*frame), base, frames, carrier, stable);
                     }
                 }
                 if (channel.busy()) occupied[count++] = {entry.peak.frequency(), entry.peak.broadband};
@@ -799,9 +799,9 @@ public:
                 }
             }
             if (!frame) continue;
-            const auto foreign = channel.foreign_carrier(*frame);
             const auto carrier = history_recovered ? replay_carrier : channel.measured_carrier(*frame);
-            frame_gate.accept(std::move(*frame), foreign, base, frames, carrier);
+            const auto stable = history_recovered || channel.stable_preamble(*frame);
+            frame_gate.accept(std::move(*frame), base, frames, carrier, stable);
         }
         frame_gate.advance(base, frames);
         for (std::size_t n = 0; n < channels.size(); ++n)

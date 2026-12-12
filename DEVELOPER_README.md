@@ -653,7 +653,7 @@ acquisition arrays can contain up to 20 simultaneous FGB channels,
 with corresponding telemetry, FFT markers, and FM audio selection.
 Acquisition getters recognize legacy 10-channel layouts by output size and preserve
 their channel, noise and capacity-counter offsets.
-The FGB "max candidates" setting is saved in Settings: 5 by default,
+The FGB "max candidates" setting is saved in Settings: 10 by default,
 from 1 to 20, applying to reception and playback, including with a validated profile.
 On the command line: `--fgb-max-candidates N`.
 `--fgb-exclude-band OFFSET_HZ DEVIATION_HZ` excludes candidate frequencies in an
@@ -681,6 +681,10 @@ congestion. A post-decode gate suppresses duplicate FGB results using protected
 bits, header timing and measured carrier when available. It falls back to
 candidate frequency when carrier estimation is unreliable, so very close
 simultaneous transmissions cannot always be distinguished.
+FGB BCH-invalid or over-limit results require a stable unmodulated preamble
+within 1 kHz of the candidate and are suppressed within 750 ms and 6 kHz of
+a valid FGB header. Invalid results are held for up to two seconds to account
+for decoding and replay latency; valid results are not held by this filter.
 Under congestion this is an admission trade-off, not a guarantee of recovering
 every weak signal under an interferer or RF clipping.
 FGB capacity rejections require a missed eligible candidate at least 15 dB above
