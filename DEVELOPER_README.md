@@ -763,6 +763,19 @@ Strong candidates rejected by quality or still failing BCH can also retry these
 PLL profiles with frequency gain 1. Each retry retains the configured quality gate and is
 accepted only with exact BCH parity, directly or after polarity reconstruction.
 Quality-rejected retries have a separate 0.8 s limit per PRN mode.
+Repeated PRN hits agreeing within two samples can also trigger one bounded
+tracking recovery per 0.8 s per mode. It uses quarter-symbol feedback rather
+than accumulated-symbol feedback, with phase gain 1.6 and filter 0.5, retaining
+the configured frequency gain. At most six passes test the detected frequency
+bin and its immediate neighbors, at half-sample and one-sample timing offsets.
+The quality gate is always enabled and only zero-correction BCH words are accepted.
+An additional polarity hypothesis ranks the 24 least-confident boundaries using
+the smaller of the adjacent symbols' I/Q magnitudes; the existing exact-parity
+and transition-count limits still apply. Nominal decoding is unchanged.
+Regression samples cover the bursts at 835.764 s and 840.764 s in
+`capture-10-12-2026_19-56-29.wav`.
+Both pass the Windows native regression; the current ARM replay recovers only
+the second burst. Recovery of the first burst on Android remains unresolved.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),

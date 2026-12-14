@@ -988,7 +988,8 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       assert.deepEqual(frames[0].bch, [{ valid: true, correctedErrors: 3 }]);
       assert.ok(frames[0].timeSeconds > 8.3 && frames[0].timeSeconds < 8.5);
     }
-    if (sample === "mobile-sgb-multiple-slips.wav" || sample === "mobile-sgb-fading-slips.wav") {
+    if (sample === "mobile-sgb-multiple-slips.wav" || sample === "mobile-sgb-fading-slips.wav" ||
+        sample === "mobile-sgb-quarter-tracking.wav" || sample === "mobile-sgb-subsample-tracking.wav") {
       assert.equal(frames.length, 1);
       const frame = frames[0];
       assert.equal(frame.rawHex, "BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B");
@@ -1004,6 +1005,8 @@ test("Player profiles decode all validated captures through the real-time GUI tr
       const received = i.values.slice(25).flatMap((value, n) =>
         [Number((value <= 0) === (polarity >= 0)), Number((q.values[n + 25] <= 0) === (polarity >= 0))]).join("");
       assert.equal(received, BigInt(`0x${frame.rawHex}`).toString(2).slice(-250));
+      if (sample === "mobile-sgb-quarter-tracking.wav" || sample === "mobile-sgb-subsample-tracking.wav")
+        assert.ok(Math.abs(frame.timeSeconds - 1.7643) < .001);
     }
   });
   assert.deepEqual(settings, originalSettings, "Profiles must not modify radio defaults");

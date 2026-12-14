@@ -1376,7 +1376,7 @@ export default function App() {
           </View> : !rtlAcquisition && (session?.source === "sample" || playerSpeed !== 1) ? <View style={s.speedBadge}
               accessibilityLabel={`Playback speed ${playbackSpeedLabel(playerSpeed)}`}>
             <View style={[s.row, { gap: 4 }]}>{playerSpeed === 1 ? <Play size={13} color="#3fe6e6" /> : <FastForward size={13} color="#3fe6e6" />}
-              <Text style={s.speedText}>{playbackSpeedLabel(playerSpeed)}</Text></View>
+              {playerSpeed !== 1 && <Text style={s.speedText}>{playbackSpeedLabel(playerSpeed)}</Text>}</View>
             <View accessibilityLabel="Playback progress" accessibilityRole="progressbar"
               accessibilityValue={captureDuration ? { min: 0, max: captureDuration, now: Math.min(captureDuration, playerPosition) } : undefined}
               style={[s.progress, { width: 42, height: 3, marginTop: 0 }]}>

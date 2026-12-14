@@ -1,4 +1,14 @@
 {
+  "mobile-sgb-quarter-tracking.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
+  "mobile-sgb-subsample-tracking.wav": {
+    "removeDc": false,
+    "noisePrerollMs": 0,
+    "settings": { "fgb": false, "sgb": true }
+  },
   "mobile-fgb-early-candidate.wav": {
     "removeDc": true,
     "noisePrerollMs": 1000,

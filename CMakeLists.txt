@@ -145,7 +145,8 @@ if(BUILD_TESTING)
                           mobile-fgb-fading mobile-fgb-missed mobile-sgb-multiple-slips
                           mobile-sgb-pll mobile-sgb-polarity mobile-fgb-deep-fading
                           mobile-fgb-header mobile-sgb-fading-slips mobile-fgb-miscorrection
-                          mobile-fgb-early-candidate)
+                          mobile-fgb-early-candidate mobile-sgb-quarter-tracking
+                          mobile-sgb-subsample-tracking)
     add_test(NAME "sample-${sample}"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
               --cli "$<TARGET_FILE:cospas-cli>"

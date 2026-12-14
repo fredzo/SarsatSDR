@@ -853,15 +853,18 @@ float prn_value(bool test, int component, std::size_t chip, bool interpolate) {
     return interpolate ? 0.75f * current + 0.25f * level(chip ? chip - 1 : 0) : current;
 }
 
+enum class SgbTracking { standard, quarter, interpolated_quarter };
+
 std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
                               bool test, int frequency_bin, float score,
                               const DecoderSettings& settings, DecodeDiagnostics& diagnostics,
-                              bool retain_failure = false) {
-    if (start + 76800 > input.size()) return {};
+                              bool retain_failure = false, SgbTracking tracking = SgbTracking::standard) {
+    const bool interpolate = tracking == SgbTracking::interpolated_quarter;
+    if (start + 76800 + std::size_t(interpolate) > input.size()) return {};
     Frame frame;
     frame.generation = 2;
     frame.self_test = test;
-    frame.time_seconds = double(start) / 76800;
+    frame.time_seconds = (double(start) + (interpolate ? .5 : 0)) / 76800;
     frame.detection_level = score;
     frame.raw_bits.resize(250);
     frame.phase_error.reserve(600);
@@ -878,7 +881,9 @@ std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
             float quarter_i = 0, quarter_q = 0;
             float cross_i = 0, cross_q = 0;
             for (int n = 0; n < 128; ++n) {
-                const auto mixed = input[sample++] *
+                auto value = input[sample++];
+                if (interpolate) value = .5f * (value + input[sample]);
+                const auto mixed = value *
                     Sample(float(std::cos(oscillator_phase)), float(std::sin(oscillator_phase)));
                 oscillator_phase = float(std::remainder(oscillator_phase + 2 * pi * frequency / 76800.0, 2 * pi));
                 const float prn_i = prn_value(test, 0, chip, settings.prn_alignment != 2);
@@ -891,9 +896,11 @@ std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
             }
             recovered_i += quarter_i;
             recovered_q += quarter_q;
-            if (recovered_i > 0) cross_i = -cross_i;
-            if (recovered_q > 0) cross_q = -cross_q;
-            const float amplitude = std::abs(recovered_i) + std::abs(recovered_q);
+            const auto feedback_i = tracking == SgbTracking::standard ? recovered_i : quarter_i;
+            const auto feedback_q = tracking == SgbTracking::standard ? recovered_q : quarter_q;
+            if (feedback_i > 0) cross_i = -cross_i;
+            if (feedback_q > 0) cross_q = -cross_q;
+            const float amplitude = std::abs(feedback_i) + std::abs(feedback_q);
             error = amplitude == 0 ? 0 : (cross_i + cross_q) * settings.sgb_feedback / amplitude;
             error = std::clamp(error, -1.5f, 1.5f);
             filtered_error = (1 - settings.sgb_filter) * error + settings.sgb_filter * filtered_error;
@@ -933,7 +940,7 @@ std::optional<Frame> despread(std::span<const Sample> input, std::size_t start,
     return frame;
 }
 
-bool restore_sgb_polarity(Frame& frame) {
+bool restore_sgb_polarity(Frame& frame, bool adjacent_confidence = false) {
     std::array<float, 125> stress{};
     for (std::size_t n = 0; n < stress.size(); ++n)
         for (std::size_t quarter = 0; quarter < 4; ++quarter)
@@ -974,8 +981,21 @@ bool restore_sgb_polarity(Frame& frame) {
     fading_boundaries.resize(24);
     std::sort(fading_boundaries.begin(), fading_boundaries.end());
     hypotheses.push_back(std::move(fading_boundaries));
+    if (adjacent_confidence) {
+        std::vector<std::size_t> boundaries;
+        for (std::size_t n = 1; n < stress.size(); ++n) boundaries.push_back(n);
+        const auto confidence = [&](auto n) {
+            return std::min(std::hypot(frame.recovered_i[n + 24], frame.recovered_q[n + 24]),
+                            std::hypot(frame.recovered_i[n + 25], frame.recovered_q[n + 25]));
+        };
+        std::stable_sort(boundaries.begin(), boundaries.end(),
+                         [&](auto a, auto b) { return confidence(a) < confidence(b); });
+        boundaries.resize(24);
+        std::sort(boundaries.begin(), boundaries.end());
+        hypotheses.push_back(std::move(boundaries));
+    }
     for (std::size_t alignment = 0; alignment < hypotheses.size(); ++alignment) {
-        if (alignment == 3 && !restored.empty()) break;
+        if (alignment >= 3 && !restored.empty()) break;
         const auto& boundaries = hypotheses[alignment];
         if (boundaries.empty() || boundaries.size() > 24) continue;
         const auto transitions = bch.sgb_polarity_transitions(frame.raw_bits, boundaries);
@@ -1007,7 +1027,10 @@ class SgbDecoder {
 public:
     SgbDecoder(const DecoderSettings& configuration, DecodeDiagnostics& counters)
         : settings(configuration), diagnostics(counters), fft(512), inverse(512) {}
-    void reset() { last_start = {}; last_recovery = {}; last_quality_recovery = {}; activity.reset(); }
+    void reset() {
+        last_start = {}; last_recovery = {}; last_quality_recovery = {};
+        last_tracking_candidate = {}; last_tracking_recovery = {}; activity.reset();
+    }
     void process(std::span<const Sample> signal, std::size_t block, std::uint64_t origin,
                  std::vector<Frame>& frames) {
         for (int n = 0; n < 512; ++n) fft.set(n, signal[block + std::size_t(n)]);
@@ -1105,12 +1128,42 @@ public:
                     frame = retry_slow_frequency();
                 }
             }
+            auto& tracking_candidate = last_tracking_candidate[std::size_t(mode)];
+            const bool repeated = tracking_candidate &&
+                std::abs(double(absolute_start) - double(*tracking_candidate)) <= 2;
+            tracking_candidate = absolute_start;
+            auto& tracking_recovery = last_tracking_recovery[std::size_t(mode)];
+            if ((!frame || !acceptable(*frame)) && repeated &&
+                (!tracking_recovery || std::abs(double(absolute_start) - double(*tracking_recovery)) >= 76800 * .8)) {
+                tracking_recovery = absolute_start;
+                auto retry_settings = settings;
+                retry_settings.quality_check = true;
+                retry_settings.sgb_phase_gain = 1.6f;
+                retry_settings.sgb_filter = .5f;
+                // Repeated PRN hits justify one bounded sub-sample/quarter-PLL trial; require exact BCH.
+                for (const int frequency : {best_frequency, best_frequency - 1, best_frequency + 1}) {
+                    if (std::abs(frequency) > settings.search_depth) continue;
+                    for (const auto tracking : {SgbTracking::interpolated_quarter, SgbTracking::quarter}) {
+                        const auto retry_start = start + std::size_t(tracking == SgbTracking::quarter);
+                        DecodeDiagnostics retry_diagnostics;
+                        auto retry = despread(signal, retry_start, mode == 1, frequency, best_score,
+                                              retry_settings, retry_diagnostics, true, tracking);
+                        if (!retry) continue;
+                        if (!acceptable(*retry)) restore_sgb_polarity(*retry, true);
+                        if (acceptable(*retry) && retry->corrected_errors[0] == 0) {
+                            frame = std::move(retry);
+                            break;
+                        }
+                    }
+                    if (frame && acceptable(*frame)) break;
+                }
+            }
             if (frame && !acceptable(*frame) && !settings.show_bch_failures) {
                 ++diagnostics.sgb_bch_rejections;
                 frame.reset();
             }
             if (frame) {
-                frame->time_seconds = double(absolute_start) / 76800;
+                frame->time_seconds += double(origin) / 76800;
                 if (frame->bch_valid[0]) last_start[std::size_t(mode)] = absolute_start;
                 frames.push_back(std::move(*frame));
             }
@@ -1124,6 +1177,7 @@ private:
     std::array<std::optional<std::uint64_t>, 2> last_start{};
     std::array<std::optional<std::uint64_t>, 2> last_recovery{};
     std::array<std::optional<std::uint64_t>, 2> last_quality_recovery{};
+    std::array<std::optional<std::uint64_t>, 2> last_tracking_candidate{}, last_tracking_recovery{};
     SgbCandidateActivity activity;
 };
 
