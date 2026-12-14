@@ -136,6 +136,11 @@ if(BUILD_TESTING)
   add_test(NAME cli-invalid-options
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
             --cli "$<TARGET_FILE:cospas-cli>")
+  add_test(NAME cli-fractional-seek
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
+            --cli "$<TARGET_FILE:cospas-cli>" --seek
+            --sample "${CMAKE_CURRENT_SOURCE_DIR}/samples/mobile-sgb-quarter-tracking.wav")
+  set_tests_properties(cli-fractional-seek PROPERTIES LABELS "samples;stream" TIMEOUT 120)
   add_test(NAME cli-rtl-discovery
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native/tests/sample_regression.py"
             --cli "$<TARGET_FILE:cospas-cli>" --devices)

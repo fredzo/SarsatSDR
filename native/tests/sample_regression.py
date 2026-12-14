@@ -279,6 +279,36 @@ def check_invalid_options(cli):
             assert error in result.stderr, result.stderr
 
 
+def check_seek(cli, sample):
+    def replay(start):
+        result = subprocess.run([str(cli), "decode", "--input", str(sample), "--sgb-only",
+                                 "--events", "--start-seconds", str(start)],
+                                capture_output=True, text=True, check=False, timeout=30)
+        assert result.returncode in (0, 2), result.stderr
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        return events, [event["frame"] for event in events if event["type"] == "frame"]
+
+    baseline, original = replay(0)
+    assert len(original) == 1, "Seek regression needs one real SGB burst"
+    duration = baseline[0]["durationSeconds"]
+    rate = baseline[0]["sampleRateHz"]
+    for start in (.123456, 1.456789, 1.9):
+        events, frames = replay(start)
+        actual_start = events[0]["startSeconds"]
+        assert math.isclose(actual_start, start, abs_tol=1 / rate)
+        expected = [frame for frame in original if frame["timeSeconds"] >= actual_start]
+        assert len(frames) == len(expected), "Fractional seek lost a burst or emitted warmup frames"
+        for frame, reference in zip(frames, expected):
+            for field in ("rawHex", "correctedHex", "bch", "mode"):
+                assert frame[field] == reference[field], "Seek changed recovered SGB data"
+            assert math.isclose(frame["timeSeconds"], reference["timeSeconds"], abs_tol=1e-9)
+        positions = [event["samples"] for event in events if event["type"] == "metrics"]
+        assert positions == sorted(positions) and min(positions) >= 0
+        remaining = round(duration * rate) - int(start * rate)
+        assert positions[-1] == remaining
+        assert events[-1]["result"]["dspSamples"] == remaining, "Warmup leaked into playback progress"
+
+
 def check_receive(cli):
     for automatic, seconds in [(True, 5), (False, 3)]:
         command = [str(cli), "receive", "--frequency-hz", "406050000",
@@ -326,11 +356,14 @@ if __name__ == "__main__":
                         help="Opt-in hardware test: receive 5s with AGC, then reopen for 3s manual gain")
     parser.add_argument("--block-samples", type=int)
     parser.add_argument("--worker-queue", type=int)
+    parser.add_argument("--seek", action="store_true")
     args = parser.parse_args()
     if args.devices:
         check_devices(args.cli)
     elif args.receive:
         check_receive(args.cli)
+    elif args.seek:
+        check_seek(args.cli, args.sample)
     elif args.sample:
         check_sample(args.cli, args.sample, args.block_samples, args.worker_queue)
     else:

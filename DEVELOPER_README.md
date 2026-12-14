@@ -572,6 +572,11 @@ never populates the cache, and changes during preparation are reported as errors
 Seek before a burst to include its preamble.
 Resumes away from zero and active seeks omit noise preroll. Dragging previews the
 target in the timestamp without interrupting playback until release.
+The WAV decoder restores up to two seconds of real preceding I/Q, starting on
+a whole-second boundary, before exposing a seek's output. This restores filter
+history and the absolute decimation/PRN scan phase; a fractional seek must not
+change SGB recovery. Warmup frames, audio and spectra are suppressed, and warmup
+samples are excluded from playback progress. The requested source position is preserved.
 Decoder fields and profile summaries use shortest float32-equivalent decimals;
 the native settings command resets stream formatting between embedded sessions.
 Preroll repeats the first 200 milliseconds of the WAV, which may already
@@ -796,6 +801,8 @@ The opt-in `stream-tests <sample-path> --player-dc` cases reproduce both excerpt
 and parent-capture DC subtraction on ARM; they fail with the previous APK engine.
 This Android Player validation does not establish equivalent manual-default
 decoding on Windows or validated-profile decoding on ARM.
+Fractional Player seeks are covered separately: real preceding-I/Q warmup keeps
+the two target bursts decodable when playback starts away from zero.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),

@@ -733,6 +733,13 @@ int cospas_cli_run(int argc, char** argv) {
         const auto start_sample = start_seconds == duration_seconds ? original_samples
             : std::min(original_samples, std::size_t(start_seconds * signal.sample_rate_hz));
         const auto source_offset = double(start_sample) / signal.sample_rate_hz;
+        // Restore real filter history and absolute decimation/PRN scan phase after a seek.
+        const auto whole_seconds = start_sample / signal.sample_rate_hz;
+        const auto decode_start_sample = start_sample && start_sample < original_samples
+            ? (whole_seconds ? whole_seconds - 1 : 0) * signal.sample_rate_hz : start_sample;
+        const auto warmup_samples = start_sample - decode_start_sample;
+        const auto time_offset = double(noise_preroll_ms) / 1000 +
+            double(warmup_samples) / signal.sample_rate_hz;
         const auto wav_center_hz = signal.center_hz.value_or(406050000);
         settings.center_frequency_hz = signal.center_hz.value_or(0);
         std::complex<double> dc_offset{};
@@ -768,8 +775,8 @@ int cospas_cli_run(int argc, char** argv) {
             center(prefix_samples);
             signal.rewind();
         }
-        signal.seek(start_sample);
-        const auto total_samples = original_samples - start_sample + preroll_samples;
+        signal.seek(decode_start_sample);
+        const auto total_samples = original_samples - decode_start_sample + preroll_samples;
         std::size_t processed_samples = 0;
         std::size_t preroll_position = 0;
         const auto read_block = [&](std::span<cospas::Sample> output) {
@@ -789,7 +796,7 @@ int cospas_cli_run(int argc, char** argv) {
             if (!block_samples) block_samples = signal.sample_rate_hz / (fine_audio_blocks ? 40 : 10);
             spectrum = std::make_unique<cospas::cli::Spectrum>(signal.sample_rate_hz, wav_center_hz,
                 [&](const auto& line, double time, float) {
-                    time -= double(noise_preroll_ms) / 1000;
+                    time -= time_offset;
                     if (time > 0) emit_spectrum(line, time + source_offset, 0,
                         std::numeric_limits<float>::quiet_NaN(), wav_center_hz);
                 }, wav_center_hz);
@@ -803,9 +810,9 @@ int cospas_cli_run(int argc, char** argv) {
         const auto collect = [&](cs_result* decoded, bool acquisition_tick = true) {
             if (events) {
                 if (acquisition_tick) emit_acquisition(decoded);
-                emit_frames(decoded, double(noise_preroll_ms) / 1000, source_offset);
+                emit_frames(decoded, time_offset, source_offset);
             }
-            collect_result(decoded, diagnostics, frames, double(noise_preroll_ms) / 1000, source_offset);
+            collect_result(decoded, diagnostics, frames, time_offset, source_offset);
         };
         cs_result* decoded = nullptr;
         if (worker_queue) {
@@ -879,7 +886,7 @@ int cospas_cli_run(int argc, char** argv) {
                     cs_acquisition acquisition{};
                     check(cs_result_get_acquisition(decoded, &acquisition, sizeof(acquisition), &error), error);
                     fm.select(acquisition);
-                    const auto preroll = std::size_t(signal.sample_rate_hz) * std::size_t(noise_preroll_ms) / 1000;
+                    const auto preroll = preroll_samples + warmup_samples;
                     const auto audio_start = std::max(position, preroll);
                     if (audio_start < position + count)
                         fm.push(std::span(block).subspan(audio_start - position, position + count - audio_start));
@@ -889,11 +896,13 @@ int cospas_cli_run(int argc, char** argv) {
                     (active_speed == 1 || last_telemetry == std::chrono::steady_clock::time_point::min() ||
                      now - last_telemetry >= std::chrono::milliseconds(100));
                 if (tick) last_telemetry = now;
-                collect(decoded, tick);
+                collect(decoded, tick && position + count > warmup_samples);
                 if (spectrum) {
                     spectrum->push(std::span(block).first(count));
                     if (tick) {
-                        std::cout << "{\"type\":\"metrics\",\"samples\":" << position + count << ",\"diagnostics\":";
+                        std::cout << "{\"type\":\"metrics\",\"samples\":"
+                                  << position + count - std::min(position + count, warmup_samples)
+                                  << ",\"diagnostics\":";
                         write_diagnostics(diagnostics);
                         std::cout << "}\n" << std::flush;
                     }
@@ -901,8 +910,11 @@ int cospas_cli_run(int argc, char** argv) {
                 position += count;
                 processed_samples = position;
                 if (realtime && active_speed != 0) {
+                    const auto timed_count = position > warmup_samples
+                        ? position - std::max(position - count, warmup_samples) : 0;
+                    if (position <= warmup_samples) play_deadline = std::chrono::steady_clock::now();
                     play_deadline += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                        std::chrono::duration<double>(double(count) / signal.sample_rate_hz / active_speed));
+                        std::chrono::duration<double>(double(timed_count) / signal.sample_rate_hz / active_speed));
                     std::this_thread::sleep_until(play_deadline);
                 }
             }
@@ -932,7 +944,7 @@ int cospas_cli_run(int argc, char** argv) {
                   << "\",\"sampleRateHz\":" << signal.sample_rate_hz
                   << ",\"durationSeconds\":" << double(original_samples) / signal.sample_rate_hz
                   << ",\"noisePrerollMs\":" << noise_preroll_ms
-                  << ",\"dspSamples\":" << processed_samples
+                  << ",\"dspSamples\":" << processed_samples - std::min(processed_samples, warmup_samples)
                   << ",\"dcRemovalApplied\":" << (remove_dc ? "true" : "false")
                   << ",\"processingSeconds\":" << elapsed << ",\"frames\":[";
         bool first = true;
