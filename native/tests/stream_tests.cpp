@@ -27,6 +27,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -75,11 +76,43 @@ void feed(cospas::StreamDecoder& stream, std::span<const cospas::Sample> iq,
         position += count;
     }
 }
+void player_dc_samples(const std::filesystem::path& directory) {
+    for (const std::string name : {"mobile-sgb-quarter-tracking.wav", "mobile-sgb-subsample-tracking.wav"}) {
+        cospas::WavReader reader(directory / name);
+        const auto sample_dc = reader.dc_offset();
+        require(sample_dc.has_value(), "Expected sample DC estimate");
+        const auto burst = cospas::read_wav(directory / name);
+        // The parent capture's first-minute DC differs from the excerpt's mean.
+        for (const auto dc : {std::complex<double>(-1.8846932936597752e-5, -3.4537370558138245e-6), *sample_dc}) {
+            std::vector<cospas::Sample> centered;
+            centered.reserve(burst.samples.size());
+            for (const auto value : burst.samples)
+                centered.emplace_back(std::complex<double>(value) - dc);
+            auto retry_settings = cospas::DecoderSettings{};
+            retry_settings.fgb = false;
+            cospas::StreamDecoder retry_stream(burst.sample_rate_hz, retry_settings);
+            std::vector<cospas::Frame> frames;
+            feed(retry_stream, centered, frames);
+            retry_stream.finish(frames);
+            require(frames.size() == 1 && frames[0].generation == 2 && frames[0].bch_valid[0] &&
+                    frames[0].corrected_errors[0] <= retry_settings.sgb_max_errors &&
+                    cospas::hex(frames[0].corrected_bits, frames[0].self_test) ==
+                        "BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B" &&
+                    std::abs(frames[0].time_seconds - 1.76430338542) < .00003,
+                    "Player DC changed a fading SGB word, lost its burst or emitted a duplicate");
+        }
+    }
+}
 }
 
 int main(int argc, char** argv) {
     try {
-        if (argc != 2) throw std::invalid_argument("Expected SGB capture path");
+        if (argc == 3 && std::string_view(argv[2]) == "--player-dc") {
+            player_dc_samples(std::filesystem::path(argv[1]).parent_path());
+            std::cout << "Player and parent-capture DC preserve both fading SGB bursts without duplicates\n";
+            return 0;
+        }
+        if (argc != 2) throw std::invalid_argument("Expected SGB capture path [--player-dc]");
         const auto signal = cospas::read_wav(argv[1]);
         cospas::DecoderSettings settings;
         settings.fgb = false;

@@ -1037,6 +1037,46 @@ bool restore_sgb_polarity(Frame& frame, bool adjacent_confidence = false) {
             weak_decision = decision;
         }
     }
+    if (restored.empty() && adjacent_confidence) {
+        constexpr std::size_t max_fades = 12;
+        const auto amplitude = [&](auto n) {
+            return std::hypot(frame.recovered_i[n + 25], frame.recovered_q[n + 25]);
+        };
+        std::vector<std::size_t> minima;
+        for (std::size_t n = 1; n + 1 < stress.size(); ++n)
+            if (amplitude(n) < amplitude(n - 1) && amplitude(n) <= amplitude(n + 1))
+                minima.push_back(n);
+        std::stable_sort(minima.begin(), minima.end(),
+                         [&](auto a, auto b) { return amplitude(a) < amplitude(b); });
+        if (minima.size() > max_fades + 1) minima.resize(max_fades + 1);
+        // Spread the 24 boundary variables across distinct fades, not adjacent low-level symbols.
+        for (int replacement = 0; replacement < (minima.size() > max_fades ? 2 : 1); ++replacement) {
+            auto chosen = minima;
+            if (chosen.size() > max_fades)
+                chosen.erase(chosen.begin() + std::ptrdiff_t(max_fades - std::size_t(replacement)));
+            for (std::size_t shifted = 0; shifted <= chosen.size(); ++shifted) {
+                std::vector<std::size_t> boundaries;
+                for (std::size_t n = 0; n < chosen.size(); ++n) {
+                    const auto left = chosen[n] - std::size_t(shifted == n + 1);
+                    if (left) boundaries.push_back(left);
+                    boundaries.push_back(chosen[n] + 1);
+                }
+                std::sort(boundaries.begin(), boundaries.end());
+                boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+                const auto transitions = bch.sgb_polarity_transitions(frame.raw_bits, boundaries);
+                if (transitions.empty()) continue;
+                auto bits = frame.raw_bits;
+                for (const auto boundary : transitions)
+                    for (auto n = boundary * 2; n < bits.size(); ++n) bits[n] ^= 1;
+                const auto checked = bch.decode(bits);
+                if (!checked.valid || checked.corrected_errors != 0)
+                    throw std::logic_error("SGB fading reconstruction failed exact BCH validation");
+                if (!restored.empty() && restored != bits) return false;
+                restored = std::move(bits);
+                selected = transitions;
+            }
+        }
+    }
     if (restored.empty()) return false;
     for (const auto boundary : selected)
         for (auto n = boundary + 25; n < frame.recovered_i.size(); ++n) {

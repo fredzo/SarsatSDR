@@ -776,14 +776,26 @@ one weak I/Q decision to coexist with polarity slips; conflicting reconstructed
 words are rejected. That decision remains in the raw word and is reported as one
 BCH correction. A fixed reversal of the pilot polarity is also tried without
 adding free polarity variables. Nominal decoding is unchanged.
+If these hypotheses fail, up to 26 additional hypotheses distribute the same
+24 boundary variables across 12 distinct local amplitude minima. Neighboring
+boundaries cover each fade; one neighborhood can move its left boundary back
+one symbol, and the next-ranked minimum can replace the weakest selected fade.
+This avoids spending the boundary budget on many adjacent weak symbols in the
+same fade. Each solution still requires independent variables, at most 12
+transitions and zero BCH corrections; conflicting reconstructed words are rejected.
 Regression samples cover the bursts at 835.764 s and 840.764 s in
 `capture-10-12-2026_19-56-29.wav`.
 Both pass the Windows native regression with their validated playback profiles.
 The exact APK engine on ARM also recovers both excerpts with the manual Player
-defaults (DC removal enabled, 1000 ms noise preroll). This is not a full-capture
-fix: the two target bursts have not been recovered in default replay of the
-original capture. The first sample's validated profile also remains unresolved
-on ARM.
+defaults (DC removal enabled, 1000 ms noise preroll). Full replay of the unmodified
+original capture from its beginning on ARM now also recovers both target bursts,
+with exact words, no BCH corrections and no duplicate detections. All 38 previously
+valid frames remain; the two targets and another SGB at 960.764 s bring the total
+to 41. The separate reference capture retains its exact 79 valid frames.
+The opt-in `stream-tests <sample-path> --player-dc` cases reproduce both excerpt
+and parent-capture DC subtraction on ARM; they fail with the previous APK engine.
+This Android Player validation does not establish equivalent manual-default
+decoding on Windows or validated-profile decoding on ARM.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),
