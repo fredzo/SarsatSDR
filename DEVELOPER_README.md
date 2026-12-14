@@ -768,14 +768,22 @@ tracking recovery per 0.8 s per mode. It uses quarter-symbol feedback rather
 than accumulated-symbol feedback, with phase gain 1.6 and filter 0.5, retaining
 the configured frequency gain. At most six passes test the detected frequency
 bin and its immediate neighbors, at half-sample and one-sample timing offsets.
-The quality gate is always enabled and only zero-correction BCH words are accepted.
+The quality gate is always enabled and reconstructed words must have exact BCH parity.
 An additional polarity hypothesis ranks the 24 least-confident boundaries using
 the smaller of the adjacent symbols' I/Q magnitudes; the existing exact-parity
-and transition-count limits still apply. Nominal decoding is unchanged.
+and transition-count limits still apply. If this fails, up to eight trials allow
+one weak I/Q decision to coexist with polarity slips; conflicting reconstructed
+words are rejected. That decision remains in the raw word and is reported as one
+BCH correction. A fixed reversal of the pilot polarity is also tried without
+adding free polarity variables. Nominal decoding is unchanged.
 Regression samples cover the bursts at 835.764 s and 840.764 s in
 `capture-10-12-2026_19-56-29.wav`.
-Both pass the Windows native regression; the current ARM replay recovers only
-the second burst. Recovery of the first burst on Android remains unresolved.
+Both pass the Windows native regression with their validated playback profiles.
+The exact APK engine on ARM also recovers both excerpts with the manual Player
+defaults (DC removal enabled, 1000 ms noise preroll). This is not a full-capture
+fix: the two target bursts have not been recovered in default replay of the
+original capture. The first sample's validated profile also remains unresolved
+on ARM.
 See [mobile FGB fading](samples/mobile-fgb-fading.md) and
 [mobile SGB multiple slips](samples/mobile-sgb-multiple-slips.md).
 The additional regressions cover [deep FGB fading at 8 s](samples/mobile-fgb-deep-fading.md),

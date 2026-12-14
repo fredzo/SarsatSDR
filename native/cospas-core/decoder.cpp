@@ -960,6 +960,7 @@ bool restore_sgb_polarity(Frame& frame, bool adjacent_confidence = false) {
     const BchDecoder bch(8, 0x11d, 6);
     Bits restored;
     std::vector<std::size_t> selected;
+    std::optional<std::size_t> weak_decision;
     std::vector<std::vector<std::size_t>> hypotheses;
     for (const int shift : {0, -1, 1}) {
         std::vector<std::size_t> boundaries;
@@ -1010,6 +1011,32 @@ bool restore_sgb_polarity(Frame& frame, bool adjacent_confidence = false) {
         restored = std::move(bits);
         selected = transitions;
     }
+    if (restored.empty() && adjacent_confidence) {
+        std::vector<std::size_t> decisions;
+        for (std::size_t n = 0; n < frame.raw_bits.size(); ++n) decisions.push_back(n);
+        const auto confidence = [&](auto n) {
+            return std::abs(n % 2 ? frame.recovered_q[n / 2 + 25] : frame.recovered_i[n / 2 + 25]);
+        };
+        std::stable_sort(decisions.begin(), decisions.end(),
+                         [&](auto a, auto b) { return confidence(a) < confidence(b); });
+        decisions.resize(8);
+        // A weak I/Q decision can coexist with phase slips; retain the exact parity constraints.
+        for (const auto decision : decisions) {
+            auto bits = frame.raw_bits;
+            bits[decision] ^= 1;
+            const auto transitions = bch.sgb_polarity_transitions(bits, hypotheses.back());
+            if (transitions.empty()) continue;
+            for (const auto boundary : transitions)
+                for (auto n = boundary * 2; n < bits.size(); ++n) bits[n] ^= 1;
+            const auto checked = bch.decode(bits);
+            if (!checked.valid || checked.corrected_errors != 0)
+                throw std::logic_error("SGB soft polarity reconstruction failed exact BCH validation");
+            if (!restored.empty() && restored != bits) return false;
+            restored = std::move(bits);
+            selected = transitions;
+            weak_decision = decision;
+        }
+    }
     if (restored.empty()) return false;
     for (const auto boundary : selected)
         for (auto n = boundary + 25; n < frame.recovered_i.size(); ++n) {
@@ -1017,8 +1044,9 @@ bool restore_sgb_polarity(Frame& frame, bool adjacent_confidence = false) {
             frame.recovered_q[n] = -frame.recovered_q[n];
         }
     frame.raw_bits = restored;
+    if (weak_decision) frame.raw_bits[*weak_decision] ^= 1;
     frame.corrected_bits = std::move(restored);
-    frame.corrected_errors = {0, 0};
+    frame.corrected_errors = {int(weak_decision.has_value()), 0};
     frame.bch_valid = {true, true};
     return true;
 }
@@ -1140,7 +1168,7 @@ public:
                 retry_settings.quality_check = true;
                 retry_settings.sgb_phase_gain = 1.6f;
                 retry_settings.sgb_filter = .5f;
-                // Repeated PRN hits justify one bounded sub-sample/quarter-PLL trial; require exact BCH.
+                // Repeated PRN hits justify bounded timing/PLL trials; require exact reconstructed BCH.
                 for (const int frequency : {best_frequency, best_frequency - 1, best_frequency + 1}) {
                     if (std::abs(frequency) > settings.search_depth) continue;
                     for (const auto tracking : {SgbTracking::interpolated_quarter, SgbTracking::quarter}) {
@@ -1149,8 +1177,26 @@ public:
                         auto retry = despread(signal, retry_start, mode == 1, frequency, best_score,
                                               retry_settings, retry_diagnostics, true, tracking);
                         if (!retry) continue;
-                        if (!acceptable(*retry)) restore_sgb_polarity(*retry, true);
-                        if (acceptable(*retry) && retry->corrected_errors[0] == 0) {
+                        bool restored = !acceptable(*retry) && restore_sgb_polarity(*retry, true);
+                        if (!acceptable(*retry)) {
+                            auto reversed = *retry;
+                            for (auto& bit : reversed.raw_bits) bit ^= 1;
+                            for (std::size_t n = 25; n < reversed.recovered_i.size(); ++n) {
+                                reversed.recovered_i[n] = -reversed.recovered_i[n];
+                                reversed.recovered_q[n] = -reversed.recovered_q[n];
+                            }
+                            const auto checked = BchDecoder(8, 0x11d, 6).decode(reversed.raw_bits);
+                            if (checked.valid && checked.corrected_errors == 0) {
+                                reversed.corrected_bits = checked.bits;
+                                reversed.corrected_errors = {0, 0};
+                                reversed.bch_valid = {true, true};
+                                restored = true;
+                            } else {
+                                restored = restore_sgb_polarity(reversed, true);
+                            }
+                            if (restored) retry = std::move(reversed);
+                        }
+                        if (acceptable(*retry) && (retry->corrected_errors[0] == 0 || restored)) {
                             frame = std::move(retry);
                             break;
                         }
