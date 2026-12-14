@@ -21,6 +21,7 @@
 #include "wav.hpp"
 
 #include <bit>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -29,6 +30,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -37,6 +39,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace cospas {
@@ -53,8 +56,17 @@ void read(std::ifstream& input, unsigned char* data, std::size_t count) {
         throw std::runtime_error("Truncated WAV file");
 }
 using FileStamp = std::array<std::uint64_t, 7>;
-FileStamp file_stamp(const std::filesystem::path& path) {
+#ifndef _WIN32
+struct stat input_stat(const std::filesystem::path& path, std::FILE* descriptor) {
+    struct stat info{};
+    if ((descriptor ? fstat(fileno(descriptor), &info) : stat(path.c_str(), &info)) != 0)
+        throw std::runtime_error("Cannot identify WAV input");
+    return info;
+}
+#endif
+FileStamp file_stamp(const std::filesystem::path& path, std::FILE* descriptor) {
 #ifdef _WIN32
+    (void)descriptor;
     const auto handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot identify WAV input");
@@ -68,8 +80,7 @@ FileStamp file_stamp(const std::filesystem::path& path) {
         info.nFileSizeHigh, info.nFileSizeLow, std::uint64_t(basic.LastWriteTime.QuadPart),
         std::uint64_t(basic.ChangeTime.QuadPart)};
 #else
-    struct stat info{};
-    if (stat(path.c_str(), &info) != 0) throw std::runtime_error("Cannot identify WAV input");
+    const auto info = input_stat(path, descriptor);
 #ifdef __APPLE__
     const auto modified = info.st_mtimespec, changed = info.st_ctimespec;
 #else
@@ -82,12 +93,41 @@ FileStamp file_stamp(const std::filesystem::path& path) {
 }
 }
 
-WavReader::WavReader(const std::filesystem::path& path) : path_(path), input_(path, std::ios::binary) {
-    auto& input = input_;
-    if (!input) throw std::runtime_error("Cannot open WAV input");
-    const auto file_size = std::filesystem::file_size(path);
+WavReader::WavReader(const std::filesystem::path& path) : path_(path) {
+#ifndef _WIN32
+    constexpr std::string_view prefix = "/proc/self/fd/";
+    const auto& name = path.native();
+    if (name.starts_with(prefix)) {
+        int descriptor = -1;
+        const auto [end, error] = std::from_chars(name.data() + prefix.size(), name.data() + name.size(), descriptor);
+        if (error != std::errc{} || end != name.data() + name.size() || descriptor < 0)
+            throw std::invalid_argument("Invalid WAV input descriptor");
+        // Content-provider grants authorize the descriptor, not reopening its /proc path.
+        const int copied = dup(descriptor);
+        if (copied < 0) throw std::system_error(errno, std::generic_category(), "Cannot duplicate WAV input descriptor");
+        auto* file = fdopen(copied, "rb");
+        if (!file) {
+            const int error_number = errno;
+            close(copied);
+            throw std::system_error(error_number, std::generic_category(), "Cannot read WAV input descriptor");
+        }
+        descriptor_input_.reset(file);
+    }
+#endif
+    if (!descriptor_input_) {
+        input_.open(path, std::ios::binary);
+        if (!input_) throw std::system_error(errno, std::generic_category(), "Cannot open WAV input " + path.string());
+    }
+    std::uintmax_t file_size;
+#ifdef _WIN32
+    file_size = std::filesystem::file_size(path);
+#else
+    file_size = descriptor_input_ ? std::uintmax_t(input_stat(path, descriptor_input_.get()).st_size)
+                                 : std::filesystem::file_size(path);
+#endif
+    if (descriptor_input_) seek_bytes(0);
     std::array<unsigned char, 40> header{};
-    read(input, header.data(), 12);
+    read_bytes(header.data(), 12);
     if (std::string(reinterpret_cast<char*>(header.data()), 4) != "RIFF" ||
         std::string(reinterpret_cast<char*>(header.data() + 8), 4) != "WAVE")
         throw std::runtime_error("Expected RIFF/WAVE I/Q input");
@@ -97,15 +137,15 @@ WavReader::WavReader(const std::filesystem::path& path) : path_(path), input_(pa
     std::uint32_t rate = 0;
     std::uint64_t data_offset = 0, data_size = 0, offset = 12;
     while (offset + 8 <= riff_end) {
-        input.seekg(static_cast<std::streamoff>(offset));
-        read(input, header.data(), 8);
+        seek_bytes(offset);
+        read_bytes(header.data(), 8);
         const auto size = u32(header.data() + 4);
         const auto body = offset + 8;
         if (size > riff_end - body) throw std::runtime_error("WAV chunk exceeds RIFF boundary");
         const std::string id(reinterpret_cast<char*>(header.data()), 4);
         if (id == "fmt ") {
             if (size < 16) throw std::runtime_error("Short WAV format chunk");
-            read(input, header.data(), 16);
+            read_bytes(header.data(), 16);
             format = u16(header.data());
             channels = u16(header.data() + 2);
             rate = u32(header.data() + 4);
@@ -113,7 +153,7 @@ WavReader::WavReader(const std::filesystem::path& path) : path_(path), input_(pa
             bits = u16(header.data() + 14);
         } else if (id == "LIST" && size >= 4 && size <= 4096) {
             std::vector<unsigned char> info(size);
-            read(input, info.data(), info.size());
+            read_bytes(info.data(), info.size());
             if (std::string(reinterpret_cast<char*>(info.data()), 4) == "INFO") {
                 for (std::size_t p = 4; p + 8 <= info.size();) {
                     const auto length = u32(info.data() + p + 4);
@@ -156,11 +196,31 @@ void WavReader::rewind() {
     seek(0);
 }
 
+void WavReader::read_bytes(unsigned char* data, std::size_t count) {
+    if (!descriptor_input_) return read(input_, data, count);
+    if (std::fread(data, 1, count, descriptor_input_.get()) != count)
+        throw std::runtime_error("Truncated WAV file");
+}
+
+void WavReader::seek_bytes(std::uint64_t offset) {
+    if (!descriptor_input_) {
+        input_.clear();
+        input_.seekg(static_cast<std::streamoff>(offset));
+        if (!input_) throw std::runtime_error("Could not seek WAV input");
+        return;
+    }
+    std::clearerr(descriptor_input_.get());
+#ifdef _WIN32
+    const auto result = _fseeki64(descriptor_input_.get(), static_cast<std::int64_t>(offset), SEEK_SET);
+#else
+    const auto result = fseeko(descriptor_input_.get(), static_cast<off_t>(offset), SEEK_SET);
+#endif
+    if (result != 0) throw std::system_error(errno, std::generic_category(), "Could not seek WAV input descriptor");
+}
+
 void WavReader::seek(std::uint64_t sample) {
     if (sample > sample_count) throw std::out_of_range("WAV seek exceeds capture duration");
-    input_.clear();
-    input_.seekg(static_cast<std::streamoff>(data_offset_ + sample * alignment_));
-    if (!input_) throw std::runtime_error("Could not seek WAV input");
+    seek_bytes(data_offset_ + sample * alignment_);
     remaining_ = sample_count - sample;
 }
 
@@ -171,7 +231,7 @@ std::optional<std::complex<double>> WavReader::dc_offset(const std::function<boo
     std::lock_guard lock(mutex);
     rewind();
     if (cancelled && cancelled()) return {};
-    const auto stamp = file_stamp(path_);
+    const auto stamp = file_stamp(path_, descriptor_input_.get());
     if (cache && cache->first == stamp) return cache->second;
     std::array<unsigned char, 65536> buffer{};
     std::int64_t integer_i = 0, integer_q = 0;
@@ -180,7 +240,7 @@ std::optional<std::complex<double>> WavReader::dc_offset(const std::function<boo
     for (std::uint64_t position = 0; position < analysis_samples;) {
         if (cancelled && cancelled()) { rewind(); return {}; }
         const auto count = std::min<std::uint64_t>(analysis_samples - position, buffer.size() / alignment_);
-        read(input_, buffer.data(), std::size_t(count) * alignment_);
+        read_bytes(buffer.data(), std::size_t(count) * alignment_);
         if (bits_ == 8) {
             for (std::size_t n = 0; n < count * 2; n += 2) {
                 integer_i += int(buffer[n]) - 128;
@@ -205,7 +265,7 @@ std::optional<std::complex<double>> WavReader::dc_offset(const std::function<boo
     const auto mean = bits_ == 32 ? floating / double(analysis_samples)
         : std::complex<double>(double(integer_i), double(integer_q)) /
             (double(analysis_samples) * (bits_ == 8 ? 128 : 32768));
-    if (file_stamp(path_) != stamp) throw std::runtime_error("WAV changed during DC preparation");
+    if (file_stamp(path_, descriptor_input_.get()) != stamp) throw std::runtime_error("WAV changed during DC preparation");
     cache = std::pair(stamp, mean);
     rewind();
     return mean;
@@ -217,7 +277,7 @@ std::size_t WavReader::read_samples(std::span<Sample> output) {
     const auto count = std::size_t(std::min<std::uint64_t>(remaining_, output.size()));
     while (index < count) {
         const auto size = std::min(count - index, buffer.size() / alignment_) * alignment_;
-        read(input_, buffer.data(), size);
+        read_bytes(buffer.data(), size);
         for (std::size_t p = 0; p < size; p += alignment_) {
             const auto component = [&](std::size_t position) {
                 if (bits_ == 8) return (float(buffer[position]) - 128.0f) / 128.0f;

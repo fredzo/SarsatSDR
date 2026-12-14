@@ -26,9 +26,13 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 
+#ifdef __linux__
+#include <unistd.h>
+#endif
 namespace {
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -119,6 +123,44 @@ int main(int argc, char** argv) {
             require(reader.read_samples(first) == 17 && first.front() == wav.samples.front(),
                     "DC preparation did not restore the source position");
         }
+#ifdef __linux__
+        {
+            std::unique_ptr<std::FILE, decltype(&std::fclose)> original(
+                std::fopen(path.string().c_str(), "rb"), &std::fclose);
+            require(bool(original), "Could not open descriptor WAV fixture");
+            require(std::fseek(original.get(), 123, SEEK_SET) == 0, "Could not position descriptor fixture");
+            const auto permissions = std::filesystem::status(path).permissions();
+            const auto descriptor_path = std::filesystem::path("/proc/self/fd") / std::to_string(fileno(original.get()));
+            const bool restrict = geteuid() != 0;
+            if (restrict) std::filesystem::permissions(path, std::filesystem::perms::none);
+            try {
+                cospas::WavReader reader(descriptor_path);
+                if (restrict) std::filesystem::permissions(path, permissions);
+                original.reset();
+                require(reader.sample_count == count && reader.sample_rate_hz == rate && reader.center_hz == center,
+                        "Descriptor WAV header or duration changed");
+                std::vector<cospas::Sample> block(17);
+                require(reader.read_samples(block) == block.size() &&
+                        std::equal(block.begin(), block.end(), wav.samples.begin()),
+                        "Descriptor WAV read changed I/Q after the owner closed its descriptor");
+                reader.seek(12345);
+                require(reader.read_samples(block) == block.size() &&
+                        std::equal(block.begin(), block.end(), wav.samples.begin() + 12345),
+                        "Descriptor WAV seek changed sample alignment");
+                std::complex<double> sum{};
+                for (const auto sample : wav.samples) sum += std::complex<double>(sample);
+                require(reader.dc_offset() == sum / double(count), "Descriptor WAV DC preparation changed");
+                reader.seek(count);
+                require(reader.read_samples(block) == 0, "Descriptor WAV EOF did not stop reading");
+                reader.rewind();
+                require(reader.read_samples(block) == block.size() && block.front() == wav.samples.front(),
+                        "Descriptor WAV rewind failed after EOF");
+            } catch (...) {
+                if (restrict) std::filesystem::permissions(path, permissions);
+                throw;
+            }
+        }
+#endif
         for (std::size_t n = 0; n < count; ++n) {
             const auto expected = std::polar(.4, 2 * std::numbers::pi * 125 * double(n) / rate);
             require(std::abs(std::complex<double>(wav.samples[n]) - expected) < .006,

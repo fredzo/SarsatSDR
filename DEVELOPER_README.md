@@ -541,7 +541,10 @@ default, applies DC removal, preroll, and PLL settings from `samples/playback-pr
 without changing radio reception settings. Manual mode uses Settings.
 DC removal is never implicit; `dcRemovalApplied` reports it in JSON.
 Android picks external WAVs without a cache copy and keeps their content descriptor open
-for the native session. OPEN WAV selections remain in the capture list only during the
+for the native session. The native WAV reader duplicates that descriptor instead of
+reopening its `/proc/self/fd` path, which Android can deny despite the valid document grant.
+Duration, playback, seek and DC preparation use the authorized descriptor.
+OPEN WAV selections remain in the capture list only during the
 current app session. Restarts restore the bundled list and a bundled selection, including
 when migrating older persisted external selections.
 Incremental input uses `WavReader`; explicit DC removal

@@ -21,9 +21,11 @@
 #pragma once
 
 #include <cospas/decoder.hpp>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace cospas {
@@ -46,6 +48,9 @@ public:
 private:
     std::filesystem::path path_;
     std::ifstream input_;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> descriptor_input_{nullptr, &std::fclose};
+    void read_bytes(unsigned char* data, std::size_t count);
+    void seek_bytes(std::uint64_t offset);
     std::uint16_t bits_{}, alignment_{};
     std::uint64_t data_offset_{}, remaining_{};
 };
