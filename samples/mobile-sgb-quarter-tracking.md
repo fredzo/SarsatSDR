@@ -10,8 +10,10 @@ Nominal tracking detects it but fails BCH. Repeated PRN detection, a one-sample
 timing adjustment and quarter-symbol PLL feedback recover the word with exact
 BCH parity after bounded polarity reconstruction.
 Use the bundled profile: SGB only, no DC removal or noise preroll.
-Verified with the Windows native decoder. The current ARM replay still fails
-to recover this burst; Android recovery remains unresolved.
+Verified with the Windows and Ubuntu native decoders in batch, stream and worker
+modes. Ubuntu requires the bounded frequency-gain-1 tracking retry after the
+original trials fail. Android manual Player recovery is verified separately
+on both this excerpt and the original long capture.
 
 Expected raw: `BFFFA18C38C95C7BF00BD8DE00000000001FFFF0FFFF7FFFEF068A6AEAFB31B`
 BCH corrections: 0

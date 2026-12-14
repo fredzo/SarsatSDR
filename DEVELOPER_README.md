@@ -773,6 +773,9 @@ tracking recovery per 0.8 s per mode. It uses quarter-symbol feedback rather
 than accumulated-symbol feedback, with phase gain 1.6 and filter 0.5, retaining
 the configured frequency gain. At most six passes test the detected frequency
 bin and its immediate neighbors, at half-sample and one-sample timing offsets.
+If these fail, the same six trials can use frequency gain 1 to stabilize tracking
+through fades across native platforms. Existing successful trials remain unchanged;
+the recovery still runs at most once per 0.8 s per PRN mode.
 The quality gate is always enabled and reconstructed words must have exact BCH parity.
 An additional polarity hypothesis ranks the 24 least-confident boundaries using
 the smaller of the adjacent symbols' I/Q magnitudes; the existing exact-parity

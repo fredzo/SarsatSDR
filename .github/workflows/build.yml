@@ -68,7 +68,7 @@ jobs:
       - name: Test decoder, recording and all WAV playback modes
         run: >-
           ctest --test-dir build --output-on-failure
-          -R '^(iq-wav-recording|ui-native-spectrum|worker-backpressure|stream-chunk-equivalence|c-api-contract|c-api-sgb-formats|decoder-primitives|beacon-fields|(stream-|worker-)?sample-.*)$'
+          -R '^(iq-wav-recording|ui-native-spectrum|worker-backpressure|stream-chunk-equivalence|cli-fractional-seek|c-api-contract|c-api-sgb-formats|decoder-primitives|beacon-fields|(stream-|worker-)?sample-.*)$'
       - run: npm run typecheck --workspace @sarsat/mobile
       - run: npm run ui:test
       - run: npm run ui:build

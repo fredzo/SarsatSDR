@@ -1209,39 +1209,44 @@ public:
                 retry_settings.sgb_phase_gain = 1.6f;
                 retry_settings.sgb_filter = .5f;
                 // Repeated PRN hits justify bounded timing/PLL trials; require exact reconstructed BCH.
-                for (const int frequency : {best_frequency, best_frequency - 1, best_frequency + 1}) {
-                    if (std::abs(frequency) > settings.search_depth) continue;
-                    for (const auto tracking : {SgbTracking::interpolated_quarter, SgbTracking::quarter}) {
-                        const auto retry_start = start + std::size_t(tracking == SgbTracking::quarter);
-                        DecodeDiagnostics retry_diagnostics;
-                        auto retry = despread(signal, retry_start, mode == 1, frequency, best_score,
-                                              retry_settings, retry_diagnostics, true, tracking);
-                        if (!retry) continue;
-                        bool restored = !acceptable(*retry) && restore_sgb_polarity(*retry, true);
-                        if (!acceptable(*retry)) {
-                            auto reversed = *retry;
-                            for (auto& bit : reversed.raw_bits) bit ^= 1;
-                            for (std::size_t n = 25; n < reversed.recovered_i.size(); ++n) {
-                                reversed.recovered_i[n] = -reversed.recovered_i[n];
-                                reversed.recovered_q[n] = -reversed.recovered_q[n];
+                for (const auto frequency_gain : {settings.sgb_frequency_gain, 1.0f}) {
+                    retry_settings.sgb_frequency_gain = frequency_gain;
+                    for (const int frequency : {best_frequency, best_frequency - 1, best_frequency + 1}) {
+                        if (std::abs(frequency) > settings.search_depth) continue;
+                        for (const auto tracking : {SgbTracking::interpolated_quarter, SgbTracking::quarter}) {
+                            const auto retry_start = start + std::size_t(tracking == SgbTracking::quarter);
+                            DecodeDiagnostics retry_diagnostics;
+                            auto retry = despread(signal, retry_start, mode == 1, frequency, best_score,
+                                                  retry_settings, retry_diagnostics, true, tracking);
+                            if (!retry) continue;
+                            bool restored = !acceptable(*retry) && restore_sgb_polarity(*retry, true);
+                            if (!acceptable(*retry)) {
+                                auto reversed = *retry;
+                                for (auto& bit : reversed.raw_bits) bit ^= 1;
+                                for (std::size_t n = 25; n < reversed.recovered_i.size(); ++n) {
+                                    reversed.recovered_i[n] = -reversed.recovered_i[n];
+                                    reversed.recovered_q[n] = -reversed.recovered_q[n];
+                                }
+                                const auto checked = BchDecoder(8, 0x11d, 6).decode(reversed.raw_bits);
+                                if (checked.valid && checked.corrected_errors == 0) {
+                                    reversed.corrected_bits = checked.bits;
+                                    reversed.corrected_errors = {0, 0};
+                                    reversed.bch_valid = {true, true};
+                                    restored = true;
+                                } else {
+                                    restored = restore_sgb_polarity(reversed, true);
+                                }
+                                if (restored) retry = std::move(reversed);
                             }
-                            const auto checked = BchDecoder(8, 0x11d, 6).decode(reversed.raw_bits);
-                            if (checked.valid && checked.corrected_errors == 0) {
-                                reversed.corrected_bits = checked.bits;
-                                reversed.corrected_errors = {0, 0};
-                                reversed.bch_valid = {true, true};
-                                restored = true;
-                            } else {
-                                restored = restore_sgb_polarity(reversed, true);
+                            if (acceptable(*retry) && (retry->corrected_errors[0] == 0 || restored)) {
+                                frame = std::move(retry);
+                                break;
                             }
-                            if (restored) retry = std::move(reversed);
                         }
-                        if (acceptable(*retry) && (retry->corrected_errors[0] == 0 || restored)) {
-                            frame = std::move(retry);
-                            break;
-                        }
+                        if (frame && acceptable(*frame)) break;
                     }
                     if (frame && acceptable(*frame)) break;
+                    if (settings.sgb_frequency_gain == 1.0f) break;
                 }
             }
             if (frame && !acceptable(*frame) && !settings.show_bch_failures) {
