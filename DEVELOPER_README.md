@@ -12,7 +12,11 @@ from the command line without a graphical interface.
 - RTL-SDR reception at 921600 complex samples/s, supporting R820T/R820T2/R828D and
   RTL-SDR Blog V4, FE_AGC, and twelve gain presets. Bias-T is disabled.
 - Asynchronous libusb acquisition, a DSP worker, and bounded queues; disconnects,
-  overflows, and discontinuities are reported explicitly. If the DSP queue is
+  overflows, and discontinuities are reported explicitly. The preallocated acquisition
+  queue holds 512 blocks (6.25 MiB of I/Q, about 3.56 seconds at 921600 samples/s),
+  absorbing transient consumer stalls without dropping samples. It does not compensate
+  for sustained processing slower than acquisition; a full queue remains an explicit
+  continuity error. USB transfer sizes and DSP blocks are unchanged. If the DSP queue is
   full, the block is retained and resubmitted. On a fatal overflow,
   the interface keeps the error visible and restarts RTL-SDR acquisition. Transient
   USB I/O, overflow, disconnect, pipe, timeout and interruption errors share a bounded

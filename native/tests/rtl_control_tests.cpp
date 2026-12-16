@@ -944,17 +944,19 @@ void receiver_oracle() {
 class SampleRecorder final : public cospas::RtlUsbSampleIo {
 public:
     int calls{}, stops{};
-    bool disconnect{true}, invalid_count{};
+    int disconnect_after{3};
+    bool disconnect{true}, invalid_count{}, partial_timeout{true};
     std::latch* stopped{};
     int read_iq(std::span<std::uint8_t> data, std::size_t& transferred, unsigned timeout_ms) noexcept override {
         ++calls;
         transferred = 0;
         if (timeout_ms != 250) return LIBUSB_ERROR_INVALID_PARAM;
-        if (disconnect && calls >= 3) return LIBUSB_ERROR_NO_DEVICE;
-        transferred = disconnect && calls == 2 ? 512 : data.size();
+        if (disconnect && calls >= disconnect_after) return LIBUSB_ERROR_NO_DEVICE;
+        const bool timeout = disconnect && partial_timeout && calls == 2;
+        transferred = timeout ? 512 : data.size();
         if (invalid_count) transferred = data.size() + 1;
         std::fill(data.begin(), data.end(), std::uint8_t(calls));
-        return disconnect && calls == 2 ? LIBUSB_ERROR_TIMEOUT : 0;
+        return timeout ? LIBUSB_ERROR_TIMEOUT : 0;
     }
     int stop_iq() noexcept override { ++stops; if (stopped) stopped->count_down(); return 0; }
 };
@@ -975,6 +977,23 @@ void iq_acquisition() {
     require(io.calls == 3 && io.stops == 1,
             "Capture must stop reading and drain USB exactly once after its first terminal transport error");
 
+    SampleRecorder delayed;
+    delayed.disconnect_after = 401;
+    delayed.partial_timeout = false;
+    std::latch acquired(1);
+    delayed.stopped = &acquired;
+    cospas::RtlIqCapture backlog(delayed);
+    acquired.wait();
+    backlog.stop();
+    for (int n = 1; n < delayed.disconnect_after; ++n)
+        require(backlog.read(block) && block.transferred == 12800 && !block.timed_out &&
+                std::all_of(block.bytes.begin(), block.bytes.end(),
+                            [n](auto value) { return value == std::uint8_t(n); }),
+                "A 2.78-second consumer pause must preserve every I/Q payload without loss or duplication");
+    require(require_error<std::runtime_error>([&] { backlog.read(block); }).find("code -4") !=
+            std::string::npos && delayed.calls == 401 && delayed.stops == 1,
+            "A delayed consumer must drain its backlog before the original USB disconnect");
+
     SampleRecorder overflowing;
     overflowing.disconnect = false;
     std::latch full(1);
@@ -983,7 +1002,7 @@ void iq_acquisition() {
     full.wait();
     bounded.stop();
     for (std::size_t n = 1; n <= cospas::rtl_iq_queue_blocks; ++n)
-        require(bounded.read(block) && block.transferred == 12800 && block.bytes.front() == n,
+        require(bounded.read(block) && block.transferred == 12800 && block.bytes.front() == std::uint8_t(n),
                 "The preallocated acquisition slots must preserve FIFO order");
     const auto overflow = require_error<std::runtime_error>([&] { bounded.read(block); });
     require(overflow.find("continuity lost") != std::string::npos &&
