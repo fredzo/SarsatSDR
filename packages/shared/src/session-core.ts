@@ -141,6 +141,7 @@ export class SessionCore {
         this.runningSince = null;
         this.engine = null;
         const message = stderr.trim() || startupError;
+        const pllUnlock = /R820 PLL did not lock after two status reads at \d+ Hz\b/.test(message);
         const restart = this.pendingRestart;
         this.pendingRestart = null;
         if (restart && terminal && (code === 0 || code === 2)) {
@@ -153,6 +154,7 @@ export class SessionCore {
              message.includes("Worker input queue is full; block was not accepted") ||
              message.includes("Sample discontinuity in RTL receive input") ||
              message.includes("Selected RTL-SDR USB device is unavailable") ||
+             pllUnlock ||
              /LIBUSB_ERROR_(OVERFLOW|IO|PIPE|INTERRUPTED|TIMEOUT|NO_DEVICE)\b/.test(message))) {
           this.lastSession = null;
           if (this.recoveryAttempts < 5) {
@@ -162,7 +164,7 @@ export class SessionCore {
               this.retry = null;
               this.startEngine(command, startedAt);
             }, delay);
-            fail(`${message}\nRetrying RTL-SDR acquisition (${this.recoveryAttempts}/5) in ${delay / 1000} s; I/Q continuity was interrupted.`);
+            fail(`${message}\nRetrying RTL-SDR acquisition (${this.recoveryAttempts}/5) in ${delay / 1000} s${pllUnlock ? "." : "; I/Q continuity was interrupted."}`);
             this.emit({ type: "status", status: this.status });
             return;
           }

@@ -19,7 +19,7 @@ from the command line without a graphical interface.
   continuity error. USB transfer sizes and DSP blocks are unchanged. If the DSP queue is
   full, the block is retained and resubmitted. On a fatal overflow,
   the interface keeps the error visible and restarts RTL-SDR acquisition. Transient
-  USB I/O, overflow, disconnect, pipe, timeout and interruption errors share a bounded
+  USB I/O, overflow, disconnect, pipe, timeout, interruption, and R820 PLL lock failures share a bounded
   recovery policy: five retries after 2, 4, 8, 8 and 8 seconds. Thirty seconds of
   healthy acquisition metrics restore the retry budget; STOP cancels pending retries.
   Permission, protocol, storage and WAV errors do not enter this recovery loop.

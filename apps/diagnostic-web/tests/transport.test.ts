@@ -603,6 +603,40 @@ test("RTL recovery handles startup failures without retrying permission or WAV e
   assert.equal(launches, 4);
 });
 
+test("RTL recovery retries PLL unlock without accepting unlocked tuning", async t => {
+  const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
+    gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const launches: { args: string[]; engine: EngineHandlers }[] = [];
+  const events: ServerEvent[] = [];
+  const core = new SessionCore((args, engine) => {
+    launches.push({ args, engine });
+    return { stop() {}, kill() {} };
+  }, () => [], sample => sample, event => events.push(event));
+  const unlock = "cospas-cli: R820 PLL did not lock after two status reads at 407820000 Hz";
+  core.start(command);
+  for (const delay of [2000, 4000, 8000, 8000, 8000]) {
+    launches.at(-1)!.engine.stderr(unlock);
+    launches.at(-1)!.engine.close(1);
+    assert.equal(core.status, "retrying");
+    t.mock.timers.tick(delay);
+    assert.deepEqual(launches.at(-1)!.args, launches[0].args);
+  }
+  launches.at(-1)!.engine.stderr(unlock);
+  launches.at(-1)!.engine.close(1);
+  assert.equal(core.status, "idle");
+  assert.equal(launches.length, 6);
+  assert.ok(events.some(event => event.type === "error" && event.message.includes(unlock) &&
+    event.message.includes("failed after 5 attempts")));
+  core.start(command);
+  launches.at(-1)!.engine.stderr(unlock);
+  launches.at(-1)!.engine.close(1);
+  core.stop();
+  t.mock.timers.tick(60000);
+  assert.equal(core.status, "idle");
+  assert.equal(launches.length, 7);
+});
+
 test("UI command validation preserves native defaults and constrains sample access", async () => {
   const settings = await defaults();
   const command = startSchema.parse({ type: "start", source: "sample", centerHz: 406050000,
