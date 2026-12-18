@@ -22,6 +22,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useWindowDimensions, View, type StyleProp,
   type TextStyle, type ViewStyle } from "react-native";
 import { Picker } from "@react-native-picker/picker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Slider from "@react-native-community/slider";
 import * as Clipboard from "expo-clipboard";
 import Svg, { G, Path, Polyline, Rect, SvgXml, Text as SvgText } from "react-native-svg";
@@ -29,7 +30,7 @@ import qrcode from "qrcode-generator";
 import { Activity, ChevronLeft, ChevronRight, Download, Eraser, FileAudio, FileSearch, FileText, FlaskConical, FolderClock, FolderOpen, Globe, MapPin,
   Navigation, Play, FastForward, BoomBox, Radio, RadioTower, RefreshCw, Settings as SettingsIcon, Square, Usb, type LucideIcon,
   ArrowBigRight,
-  ArrowBigLeft, Circle, CircleHelp, Coffee, Copy, ExternalLink, Minus, Pencil, Plus, Share2, Trash2, X } from "lucide-react-native";
+  ArrowBigLeft, Circle, CircleHelp, Coffee, Copy, ExternalLink, Minus, Pencil, Plus, ScrollText, Share2, Trash2, X } from "lucide-react-native";
 import { startSchema, playbackConfiguration, type Frame, type Info, type Settings, type SpectrumEvent,
   type Diagnostics, type AcquisitionChannel, type PlaybackSpeed, type ServerEvent } from "@sarsat/shared/protocol";
 import { beaconLocator, beaconPosition, geoUrl, googleMapsUrl, wazeUrl } from "@sarsat/shared/beacon-position";
@@ -57,11 +58,9 @@ qrcode.stringToBytes = value => Array.from(
   byte => byte.charCodeAt(0));
 
 type Action = { label: string; icon: LucideIcon; run: () => void; kind?: "stop" };
-function AboutPopup({ close }: { close: () => void }) {
-  const [error, setError] = useState("");
+function AboutPopup({ close, onError }: { close: () => void; onError: (message: string) => void }) {
   function open(url: string) {
-    setError("");
-    void Linking.openURL(url).catch(reason => setError(`Could not open link: ${String(reason)}`));
+    void Linking.openURL(url).catch(reason => onError(`Could not open link: ${String(reason)}`));
   }
   return <Modal transparent animationType="fade" onRequestClose={close}>
     <View style={s.popupBackdrop}>
@@ -78,7 +77,6 @@ function AboutPopup({ close }: { close: () => void }) {
           <Text style={s.p}>The application is provided "AS IS", without any warranty, including merchantability, fitness for a particular purpose, or the accuracy, completeness, or availability of decoded information. To the extent permitted by applicable law, the authors and contributors accept no liability for any loss, damage, or other consequences arising from its use.</Text>
           <Text style={s.p}>This is not a certified distress-alerting or search-and-rescue system. Do not rely on it for emergency or safety-critical decisions, or as a replacement for official COSPAS-SARSAT services. You are responsible for complying with applicable radio and privacy laws.</Text>
         </ScrollView>
-        {!!error && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
         <Button title="Detailed documentation" icon={ExternalLink}
           onPress={() => open("https://github.com/fredzo/SarsatSDR/blob/main/docs/README.md")} />
         <Button title="Full license" icon={ExternalLink}
@@ -86,6 +84,49 @@ function AboutPopup({ close }: { close: () => void }) {
       </View>
     </View>
   </Modal>;
+}
+function useErrorLog() {
+  const [error, setErrorState] = useState("");
+  const [errorLogs, setErrorLogs] = useState<{ time: string; message: string }[]>([]);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const errorAudio = useRef<((sound: "error", volume: number) => void) | null>(null);
+  const errorAudioSettings = useRef({ enabled: true, volume: 1 });
+  const retryMessage = useRef<string | null>(null);
+  const logs = useRef<Promise<{ time: string; message: string }[]> | null>(null);
+  const loadLogs = useCallback(() => {
+    if (!logs.current) logs.current = AsyncStorage.getItem("sarsat.error-logs").then(value => {
+      if (value === null) return [];
+      const entries: unknown = JSON.parse(value);
+      if (!Array.isArray(entries) || !entries.every(item => item && typeof item.time === "string" && typeof item.message === "string"))
+        throw new Error("Invalid error log data");
+      return entries as { time: string; message: string }[];
+    });
+    return logs.current;
+  }, []);
+  const reportError = useCallback((message: string, sound: boolean) => {
+    setErrorState(message);
+    if (!message) return;
+    retryMessage.current = null;
+    const entry = { time: new Date().toISOString(), message };
+    const next = loadLogs().then(async previous => {
+      const updated = [...previous, entry].slice(-500);
+      await AsyncStorage.setItem("sarsat.error-logs", JSON.stringify(updated));
+      setErrorLogs(updated);
+      return updated;
+    });
+    logs.current = next;
+    void next.catch(reason => {
+      console.error("Could not save error log:", reason);
+      setErrorState(`Could not save error log: ${String(reason)}\n${message}`);
+      if (logs.current === next) logs.current = null;
+    });
+    if (sound && errorAudioSettings.current.enabled)
+      errorAudio.current?.("error", errorAudioSettings.current.volume);
+  }, [loadLogs]);
+  const setError = useCallback((message: string) => reportError(message, true), [reportError]);
+  const setAudioError = useCallback((message: string) => reportError(message, false), [reportError]);
+  return { error, setErrorState, errorLogs, setErrorLogs, logsOpen, setLogsOpen,
+    errorAudio, errorAudioSettings, retryMessage, loadLogs, setError, setAudioError };
 }
 function QrCode({ value, size }: { value: string; size: number }) {
   const xml = useMemo(() => {
@@ -896,7 +937,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Detection");
   const [status, setStatus] = useState<Info["status"]>("idle");
   const [connected, setConnected] = useState(false);
-  const [error, setError] = useState("");
+  const { error, setErrorState, errorLogs, setErrorLogs, logsOpen, setLogsOpen,
+    errorAudio, errorAudioSettings, retryMessage, loadLogs, setError, setAudioError } = useErrorLog();
   const [aboutOpen, setAboutOpen] = useState(false);
   const [frequencyFiltersOpen, setFrequencyFiltersOpen] = useState(false);
   const [activeFgbMaxCandidates, setActiveFgbMaxCandidates] = useState(10);
@@ -933,7 +975,9 @@ export default function App() {
     const listener = Keyboard.addListener("keyboardDidShow", revealFocusedInput);
     return () => listener.remove();
   }, [tab, revealFocusedInput]);
-  const playSound = useReceptionAudio(setError);
+  errorAudioSettings.current = { enabled: reception.errorNotifications, volume: reception.volume };
+  const playSound = useReceptionAudio(setAudioError);
+  errorAudio.current = playSound;
   const fmAudio = useRef<ReturnType<typeof createFmAudio> | null>(null);
   const playSoundRef = useRef(playSound);
   playSoundRef.current = playSound;
@@ -1049,6 +1093,7 @@ export default function App() {
           if (receiverActionPending.current && !frameSource.label) { history.end(); setStatus("idle"); }
           receiverActionPending.current = false;
           setError(message.message);
+          if (message.message.includes("Retrying RTL-SDR acquisition (")) retryMessage.current = message.message;
         }
         else if (message.type === "recording") {
           setRecordingFile(message.file);
@@ -1057,6 +1102,11 @@ export default function App() {
         }
         else if (message.type === "playbackSpeed") updatePlayerSpeed(message.speed);
         else if (message.type === "session") {
+          if (message.source === "rtl" && retryMessage.current) {
+            const recovered = retryMessage.current;
+            retryMessage.current = null;
+            setErrorState(previous => previous === recovered ? "" : previous);
+          }
           if (!history.acquisitionDate) await history.begin(message.startedAt ? new Date(message.startedAt) : new Date());
           fm.reset();
           setCountdownStart(null);
@@ -1289,7 +1339,27 @@ export default function App() {
   </View>;
 
   return <View style={s.main}>
-    {aboutOpen && <AboutPopup close={() => setAboutOpen(false)} />}
+    {aboutOpen && <AboutPopup close={() => setAboutOpen(false)} onError={setError} />}
+    {logsOpen && <Modal transparent animationType="fade" onRequestClose={() => setLogsOpen(false)}>
+      <View style={s.popupBackdrop}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setLogsOpen(false)} accessible={false} />
+        <View style={[s.popup, { width: 750, maxHeight: "85%" }]} accessibilityViewIsModal>
+          <View style={s.popupHeader}>
+            <Text style={[s.h3, { marginBottom: 0 }]}>Error logs</Text>
+            <Button iconOnly title="Close logs" icon={X} onPress={() => setLogsOpen(false)} />
+          </View>
+          <ScrollView style={{ flexShrink: 1 }}>
+            {errorLogs.length ? [...errorLogs].reverse().map((entry, index) =>
+              <Text key={index} style={s.p}>{new Date(entry.time).toLocaleString()} · {entry.message}</Text>)
+              : <Text style={s.p}>No errors logged.</Text>}
+          </ScrollView>
+          <Button title="Download logs" icon={Download} onPress={() => {
+            void loadLogs().then(entries => saveJson("sarsatsdr-error-logs.json", JSON.stringify(entries, null, 2)))
+              .catch(reason => setError(`Could not export logs: ${String(reason)}`));
+          }} />
+        </View>
+      </View>
+    </Modal>}
     {frequencyFiltersOpen && <FrequencyFiltersPopup filters={reception.fgbFrequencyFilters} centerHz={Math.round(center * 1e6)}
       save={filters => changeReception("fgbFrequencyFilters", filters)} close={() => setFrequencyFiltersOpen(false)} />}
     <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
@@ -1558,6 +1628,10 @@ export default function App() {
           <Text style={[s.h2, { marginBottom: 0 }]}>Version</Text><Text style={s.small}>{appConfig.expo.version}</Text>
           <View style={s.fill} />
           <Button iconOnly title="About SarsatSDR" icon={CircleHelp} onPress={() => setAboutOpen(true)} />
+          <Button iconOnly title="Error logs" icon={ScrollText} onPress={() => {
+            setLogsOpen(true);
+            void loadLogs().then(setErrorLogs).catch(reason => setError(`Could not load error logs: ${String(reason)}`));
+          }} />
           <Button title="Support the project" icon={Coffee} onPress={() => {
             setError("");
             void Linking.openURL("https://www.paypal.com/paypalme/fredericborry")
@@ -1608,6 +1682,8 @@ export default function App() {
               onChange={value => changeReception("invalidNotifications", value)} />
             <Check label="Filtered frames" value={reception.filteredNotifications} disabled={!preferencesReady}
               onChange={value => changeReception("filteredNotifications", value)} />
+            <Check label="Error message" value={reception.errorNotifications} disabled={!preferencesReady}
+              onChange={value => changeReception("errorNotifications", value)} />
             <Range label="Notification volume · %" value={Math.round(reception.volume * 100)} min={0} max={100} step={1}
               disabled={!preferencesReady} onChange={value => changeReception("volume", value / 100)} />
           </View>

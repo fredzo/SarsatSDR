@@ -30,9 +30,10 @@ export function useReceptionAudio(onError: (message: string) => void) {
   const ok = useAudioPlayer(require("../assets/audios/ok.mp3"), playerOptions);
   const ko = useAudioPlayer(require("../assets/audios/ko.mp3"), playerOptions);
   const filtered = useAudioPlayer(require("../assets/audios/filtered.mp3"), playerOptions);
+  const error = useAudioPlayer(require("../assets/audios/error.mp3"), playerOptions);
   const countl = useAudioPlayer(require("../assets/audios/countl.mp3"), playerOptions);
   const counth = useAudioPlayer(require("../assets/audios/counth.mp3"), playerOptions);
-  const players = useMemo(() => ({ ok, ko, filtered, countl, counth }), [ok, ko, filtered, countl, counth]);
+  const players = useMemo(() => ({ ok, ko, filtered, error, countl, counth }), [ok, ko, filtered, error, countl, counth]);
   const active = useRef(true);
   const warmed = useRef(new WeakSet<AudioPlayer>());
   const pending = useRef(new Map<AudioPlayer, number>());

@@ -38,6 +38,7 @@ export const receptionPreferencesSchema = z.object({
   notifications: z.boolean().default(true),
   invalidNotifications: z.boolean().default(true),
   filteredNotifications: z.boolean().default(true),
+  errorNotifications: z.boolean().default(true),
   volume: z.number().finite().min(0).max(1).default(1),
   fgbFm: z.boolean().default(true),
   fgbFmVolume: z.number().finite().min(0).max(1).default(.5),
@@ -52,7 +53,7 @@ export const receptionPreferencesSchema = z.object({
   invalidFramesCountdown: z.boolean().default(false),
 });
 export type ReceptionPreferences = z.infer<typeof receptionPreferencesSchema>;
-export type NotificationSound = "ok" | "ko" | "filtered" | "countl" | "counth";
+export type NotificationSound = "ok" | "ko" | "filtered" | "error" | "countl" | "counth";
 
 function isFrameInvalid(frame: Frame) {
   return frame.bch.some((bch, n) => {

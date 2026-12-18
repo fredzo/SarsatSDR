@@ -101,6 +101,8 @@ test("Notification categories can be muted independently without falling back to
   assert.equal(restored.notifications, false);
   assert.equal(restored.invalidNotifications, true);
   assert.equal(restored.filteredNotifications, true);
+  assert.equal(restored.errorNotifications, true);
+  assert.equal(receptionPreferencesSchema.parse({ errorNotifications: false }).errorNotifications, false);
 });
 
 test("Unknown countries are invalid for filtering and notifications in both generations", () => {

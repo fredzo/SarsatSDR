@@ -80,7 +80,6 @@ export class SessionCore {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
   private recoveryAttempts = 0;
-  private runningSince: number | null = null;
   private command: StartCommand | null = null;
   private pendingRestart: StartCommand | null = null;
   private startedAt = "";
@@ -120,11 +119,9 @@ export class SessionCore {
           }
           if (event.type === "session" && this.status !== "stopping") {
             this.status = "running";
-            if (command.source === "rtl" && this.runningSince === null) this.runningSince = Date.now();
+            if (command.source === "rtl") this.recoveryAttempts = 0;
             this.emit({ type: "status", status: this.status });
           }
-          if (event.type === "metrics" && this.runningSince !== null && Date.now() - this.runningSince >= 30000)
-            this.recoveryAttempts = 0;
           if (event.type === "complete") terminal = true;
           this.emit(event);
         } catch (error) {
@@ -138,7 +135,6 @@ export class SessionCore {
         closed = true;
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
-        this.runningSince = null;
         this.engine = null;
         const message = stderr.trim() || startupError;
         const pllUnlock = /R820 PLL did not lock after two status reads at \d+ Hz\b/.test(message);
@@ -220,7 +216,6 @@ export class SessionCore {
     this.emit({ type: "playbackSpeed", speed });
   }
   private requestStop() {
-    this.runningSince = null;
     if (this.retry) {
       clearTimeout(this.retry);
       this.retry = null;

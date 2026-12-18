@@ -500,7 +500,7 @@ test("RTL capture and worker overflows preserve the error and restart with the s
   assert.equal(launches.length, 5);
 });
 
-test("RTL USB recovery uses five delayed attempts even when each restart briefly runs", async t => {
+test("RTL USB recovery uses five delayed attempts when restarts do not start acquisition", async t => {
   const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
     gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -527,9 +527,8 @@ test("RTL USB recovery uses five delayed attempts even when each restart briefly
     t.mock.timers.tick(1);
     assert.equal(launches.length, attempt + 2);
     assert.deepEqual(launches.at(-1)!.args, launches[0].args);
-    launches.at(-1)!.engine.line(session);
     old.close(1);
-    assert.equal(core.status, "running", "A duplicate old exit must not close the replacement");
+    assert.equal(core.status, "starting", "A duplicate old exit must not close the replacement");
   }
   launches.at(-1)!.engine.stderr(overflow);
   launches.at(-1)!.engine.close(1);
@@ -539,7 +538,7 @@ test("RTL USB recovery uses five delayed attempts even when each restart briefly
   assert.equal(launches.length, 6);
 });
 
-test("RTL recovery budget resets after thirty seconds of healthy metrics, and Stop cancels it", async t => {
+test("RTL recovery budget resets immediately when acquisition starts, and Stop cancels it", async t => {
   const command = startSchema.parse({ type: "start", source: "rtl", centerHz: 406050000,
     gainIndex: 8, agc: false, removeDc: false, noisePrerollMs: 0, settings: await defaults() });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -550,24 +549,21 @@ test("RTL recovery budget resets after thirty seconds of healthy metrics, and St
   }, () => [], sample => sample, () => {});
   const session = JSON.stringify({ type: "session", source: "rtl", centerHz: command.centerHz,
     sampleRateHz: 921600, durationSeconds: null });
-  const diagnostics = { fgbMaxPeakDb: 0, fgbCandidates: 0, fgbMaxSyncVotes: 0,
-    sgbMaxDetectionLevel: 0, sgbCandidates: 0, sgbQualityRejections: 0, sgbBchRejections: 0 };
-  const metrics = JSON.stringify({ type: "metrics", samples: 921600, diagnostics });
   const fail = () => {
     engines.at(-1)!.stderr("cospas-cli: Reading RTL-SDR I/Q: LIBUSB_ERROR_IO");
     engines.at(-1)!.close(1);
   };
   core.start(command); engines[0].line(session); fail();
   t.mock.timers.tick(2000); engines.at(-1)!.line(session);
-  t.mock.timers.tick(29999); engines.at(-1)!.line(metrics); fail();
-  t.mock.timers.tick(3999);
-  assert.equal(engines.length, 2, "A short successful restart must not reset the budget");
+  fail();
+  t.mock.timers.tick(1999);
+  assert.equal(engines.length, 2, "The next retry must wait for the first retry delay");
   t.mock.timers.tick(1); engines.at(-1)!.line(session);
-  t.mock.timers.tick(30000); engines.at(-1)!.line(metrics); fail();
+  fail();
   t.mock.timers.tick(1999);
   assert.equal(engines.length, 3);
   t.mock.timers.tick(1);
-  assert.equal(engines.length, 4, "Healthy acquisition must restore the first retry delay");
+  assert.equal(engines.length, 4, "Acquisition start must restore the first retry delay");
   engines.at(-1)!.line(session); fail(); core.stop();
   t.mock.timers.tick(60000);
   assert.equal(core.status, "idle");
