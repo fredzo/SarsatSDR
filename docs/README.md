@@ -1,5 +1,7 @@
 # 📖 SarsatSDR application guide
 
+[🇫🇷 Version française](README.fr.md)
+
 Receive, inspect, map, and replay COSPAS-SARSAT 406 MHz beacon signals.
 This guide covers the Android tablet interface, one screen at a time.
 The Windows browser interface shares the same tabs; USB permissions, file
@@ -688,7 +690,7 @@ estimates. Raising calibration does not improve the received signal.
 | Detection Average | 0.045 |
 | RunTime | 550 ms |
 | BCH-1 / BCH-2 / header max corrections | 3 / 2 / 2 |
-| Max candidates | 5 |
+| Max candidates | 10 |
 
 These are advanced controls. Start with defaults and compare the same recording
 when testing a change. Raising allowed errors is not a substitute for a clean
