@@ -1,5 +1,7 @@
 # 📲 Allow APK installation on Android
 
+[![Drapeau français](images/flag-fr.svg) Version française](ANDROID_INSTALL.fr.md)
+
 [Back to the project README](../README.md)
 
 SarsatSDR is distributed as an APK through

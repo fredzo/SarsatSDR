@@ -1,6 +1,6 @@
 # 📡 SarsatSDR
 
-[🇬🇧 English version](README.md)
+[![British flag](docs/images/flag-gb.svg) English version](README.md)
 
 [![Build](https://github.com/fredzo/SarsatSDR/actions/workflows/build.yml/badge.svg)](https://github.com/fredzo/SarsatSDR/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/fredzo/SarsatSDR)](https://github.com/fredzo/SarsatSDR/releases/latest)
@@ -82,7 +82,7 @@ Les tuiles cartographiques et services externes nécessitent un accès Internet.
 2. Ouvrez l'APK sur votre appareil. Android demande l'autorisation
    **d'installer des applications provenant de sources externes** pour le
    navigateur ou le gestionnaire de fichiers utilisé. Suivez le
-   [guide d'autorisation illustré](docs/ANDROID_INSTALL.md), puis revenez à
+   [guide d'autorisation illustré](docs/ANDROID_INSTALL.fr.md), puis revenez à
    l'APK et appuyez sur **Installer**.
 3. Lancez **SarsatSDR** et utilisez l'appareil en mode paysage.
 

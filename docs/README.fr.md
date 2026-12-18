@@ -1,6 +1,6 @@
 # 📖 Guide de l'application SarsatSDR
 
-[🇬🇧 English version](README.md)
+[![British flag](images/flag-gb.svg) English version](README.md)
 
 Recevez, inspectez, cartographiez et relisez les signaux des balises
 COSPAS-SARSAT 406 MHz. Ce guide présente l'interface Android sur tablette,

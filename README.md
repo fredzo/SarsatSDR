@@ -1,6 +1,6 @@
 # 📡 SarsatSDR
 
-[🇫🇷 Version française](README.fr.md)
+[![Drapeau français](docs/images/flag-fr.svg) Version française](README.fr.md)
 
 [![Build](https://github.com/fredzo/SarsatSDR/actions/workflows/build.yml/badge.svg)](https://github.com/fredzo/SarsatSDR/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/fredzo/SarsatSDR)](https://github.com/fredzo/SarsatSDR/releases/latest)

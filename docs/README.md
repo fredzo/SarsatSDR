@@ -1,6 +1,6 @@
 # 📖 SarsatSDR application guide
 
-[🇫🇷 Version française](README.fr.md)
+[![Drapeau français](images/flag-fr.svg) Version française](README.fr.md)
 
 Receive, inspect, map, and replay COSPAS-SARSAT 406 MHz beacon signals.
 This guide covers the Android tablet interface, one screen at a time.
